@@ -39,6 +39,12 @@ function runGit(args, cwd, extraHeader = '') {
   });
 }
 
+function listRefs(bareDir, refPrefix) {
+  // Menggunakan git for-each-ref agar selalu mengembalikan exit code 0 meskipun jumlah branch/tag = 0
+  const output = runGit(['for-each-ref', '--format=%(refname)', refPrefix], bareDir).trim();
+  return output ? output.split(/\r?\n/).filter(Boolean) : [];
+}
+
 async function githubApi(endpoint, pat, options = {}) {
   const res = await fetch(`https://api.github.com${endpoint}`, {
     method: options.method || 'GET',
@@ -139,7 +145,7 @@ async function main() {
   // 2. Pastikan repo tujuan ada di akun cadangan (otomatis buat sebagai private jika belum ada)
   await ensureBackupRepoExists(TARGET_REPO, sourceCheck.data);
 
-  // 3. Clone bare repository sumber ke direktori sementara
+  // 3. Clone bare repository sumber ke direktori sementara (mengunduh 100% seluruh riwayat commit, branch, & tag)
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), `backup-${TARGET_REPO}-`));
   const bareDir = path.join(tempRoot, `${TARGET_REPO}.git`);
   const sourceUrl = `https://github.com/${SOURCE_OWNER}/${TARGET_REPO}.git`;
@@ -152,22 +158,23 @@ async function main() {
     console.log(`[CLONE] Mengunduh seluruh branch, tag, dan riwayat commit dari ${SOURCE_OWNER}/${TARGET_REPO}...`);
     runGit(['clone', '--bare', sourceUrl, bareDir], tempRoot, sourceHeader);
 
-    // Cek apakah repository kosong (belum memiliki commit sama sekali)
-    const heads = runGit(['show-ref', '--heads'], bareDir).trim();
-    const tags = runGit(['show-ref', '--tags'], bareDir).trim();
+    // Cek daftar branch & tag menggunakan git for-each-ref (aman saat tag kosong)
+    const heads = listRefs(bareDir, 'refs/heads');
+    const tags = listRefs(bareDir, 'refs/tags');
+    console.log(`[INFO] Ditemukan ${heads.length} branch dan ${tags.length} tag pada ${SOURCE_OWNER}/${TARGET_REPO}.`);
 
-    if (!heads && !tags) {
+    if (heads.length === 0 && tags.length === 0) {
       console.log(`[SKIP] Repository ${SOURCE_OWNER}/${TARGET_REPO} masih kosong (0 commit). Melewati proses push.`);
       return;
     }
 
-    // 4. Push seluruh branches & tags ke akun cadangan (menghindari refs/pull/* yang read-only di GitHub)
-    console.log(`[PUSH] Menyinkronkan semua branch dan tag ke ${BACKUP_OWNER}/${TARGET_REPO}...`);
+    // 4. Push seluruh branches & tags beserta seluruh riwayat commit ke akun cadangan
+    console.log(`[PUSH] Menyinkronkan semua branch, tag, dan riwayat commit ke ${BACKUP_OWNER}/${TARGET_REPO}...`);
     const pushArgs = ['push', '--prune', backupUrl];
-    if (heads) {
+    if (heads.length > 0) {
       pushArgs.push('+refs/heads/*:refs/heads/*');
     }
-    if (tags) {
+    if (tags.length > 0) {
       pushArgs.push('+refs/tags/*:refs/tags/*');
     }
 

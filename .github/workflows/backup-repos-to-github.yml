@@ -1,0 +1,85 @@
+name: Auto Backup All Repos to Secondary GitHub
+
+on:
+  schedule:
+    # Berjalan otomatis setiap 6 jam (00:00, 06:00, 12:00, 18:00 UTC)
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      repo_name:
+        description: 'Pilih repository yang akan dibackup (pilih "all" untuk semua 6 repo)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - dashboard-pusat
+          - dashboard_travego
+          - public-runner
+          - register
+          - Travel-Meta
+          - dashboard-assets
+  repository_dispatch:
+    types: [backup-repos]
+  push:
+    branches:
+      - main
+      - master
+
+concurrency:
+  group: github-repo-backup-${{ github.event.client_payload.repo_name || github.event.inputs.repo_name || github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-targets:
+    runs-on: ubuntu-latest
+    outputs:
+      repos: ${{ steps.set-matrix.outputs.repos }}
+    steps:
+      - name: Tentukan Daftar Repository Target Backup
+        id: set-matrix
+        run: |
+          ALL_REPOS='["dashboard-pusat","dashboard_travego","public-runner","register","Travel-Meta","dashboard-assets"]'
+          TARGET="all"
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TARGET="${{ github.event.inputs.repo_name }}"
+          elif [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            TARGET="${{ github.event.client_payload.repo_name }}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            TARGET="public-runner"
+          fi
+
+          if [ -z "$TARGET" ] || [ "$TARGET" = "all" ]; then
+            echo "repos=$ALL_REPOS" >> "$GITHUB_OUTPUT"
+          else
+            echo "repos=[\"$TARGET\"]" >> "$GITHUB_OUTPUT"
+          fi
+
+  mirror-backup:
+    needs: resolve-targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        repo: ${{ fromJson(needs.resolve-targets.outputs.repos) }}
+
+    steps:
+      - name: Checkout public-runner
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Mirror Backup Repository (${{ matrix.repo }}) ke Akun Cadangan
+        env:
+          TARGET_REPO: ${{ matrix.repo }}
+          SOURCE_OWNER: ${{ secrets.GH_OWNER || 'adicore' }}
+          SOURCE_PAT: ${{ secrets.SYNC_PAT }}
+          BACKUP_OWNER: ${{ secrets.BACKUP_GH_OWNER }}
+          BACKUP_PAT: ${{ secrets.BACKUP_GH_PAT }}
+        run: node scripts/backup-repos.js

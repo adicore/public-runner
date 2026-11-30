@@ -45,3 +45,10 @@ jobs:
           GITHUB_PAT: ${{ secrets.SYNC_PAT }}
           PUSAT_WORKER_URL: 'https://dashboard-admin-pusat.accessed.workers.dev'
           CLIENT_PAYLOAD: ${{ github.event.inputs.client_payload || (github.event.client_payload && toJson(github.event.client_payload)) }}
+          PREFIX_WORKER: ${{ vars.PREFIX_WORKER || '' }}
+          PREFIX_REPO: ${{ vars.PREFIX_REPO || '' }}
+          PREFIX_PAGES: ${{ vars.PREFIX_PAGES || '' }}
+          PREFIX_KV: ${{ vars.PREFIX_KV || '' }}
+          PREFIX_D1: ${{ vars.PREFIX_D1 || '' }}
+          PREFIX_QUEUE: ${{ vars.PREFIX_QUEUE || '' }}
+          PREFIX_DLQ: ${{ vars.PREFIX_DLQ || '' }}

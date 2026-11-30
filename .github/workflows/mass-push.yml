@@ -40,3 +40,10 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           GITHUB_OWNER: ${{ secrets.GH_OWNER || 'adicore' }}
+          PREFIX_WORKER: ${{ vars.PREFIX_WORKER || '' }}
+          PREFIX_REPO: ${{ vars.PREFIX_REPO || '' }}
+          PREFIX_PAGES: ${{ vars.PREFIX_PAGES || '' }}
+          PREFIX_KV: ${{ vars.PREFIX_KV || '' }}
+          PREFIX_D1: ${{ vars.PREFIX_D1 || '' }}
+          PREFIX_QUEUE: ${{ vars.PREFIX_QUEUE || '' }}
+          PREFIX_DLQ: ${{ vars.PREFIX_DLQ || '' }}

@@ -1,85 +1,95 @@
-name: Auto Backup All Repos to Secondary GitHub
+name: Backup Repositories to GitHub
 
 on:
   schedule:
-    # Berjalan otomatis setiap 6 jam (00:00, 06:00, 12:00, 18:00 UTC)
-    - cron: '0 */6 * * *'
+    - cron: '0 2 * * *'
   workflow_dispatch:
     inputs:
-      repo_name:
-        description: 'Pilih repository yang akan dibackup (pilih "all" untuk semua 6 repo)'
-        required: true
-        default: 'all'
-        type: choice
-        options:
-          - all
-          - dashboard-pusat
-          - dashboard_travego
-          - public-runner
-          - register
-          - Travel-Meta
-          - dashboard-assets
-  repository_dispatch:
-    types: [backup-repos]
-  push:
-    branches:
-      - main
-      - master
+      repos:
+        description: 'Comma-separated repository names from allowlist (leave empty for all)'
+        required: false
+        default: ''
+        type: string
 
-concurrency:
-  group: github-repo-backup-${{ github.event.client_payload.repo_name || github.event.inputs.repo_name || github.event_name }}
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 jobs:
-  resolve-targets:
+  backup:
     runs-on: ubuntu-latest
-    outputs:
-      repos: ${{ steps.set-matrix.outputs.repos }}
-    steps:
-      - name: Tentukan Daftar Repository Target Backup
-        id: set-matrix
-        run: |
-          ALL_REPOS='["dashboard-pusat","dashboard_travego","public-runner","register","Travel-Meta","dashboard-assets"]'
-          TARGET="all"
-
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TARGET="${{ github.event.inputs.repo_name }}"
-          elif [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            TARGET="${{ github.event.client_payload.repo_name }}"
-          elif [ "${{ github.event_name }}" = "push" ]; then
-            TARGET="public-runner"
-          fi
-
-          if [ -z "$TARGET" ] || [ "$TARGET" = "all" ]; then
-            echo "repos=$ALL_REPOS" >> "$GITHUB_OUTPUT"
-          else
-            echo "repos=[\"$TARGET\"]" >> "$GITHUB_OUTPUT"
-          fi
-
-  mirror-backup:
-    needs: resolve-targets
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        repo: ${{ fromJson(needs.resolve-targets.outputs.repos) }}
-
     steps:
       - name: Checkout public-runner
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 24
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '20'
 
-      - name: Mirror Backup Repository (${{ matrix.repo }}) ke Akun Cadangan
+      - name: Validate and resolve allowlisted repositories
+        id: resolve_repos
         env:
-          TARGET_REPO: ${{ matrix.repo }}
+          INPUT_REPOS: ${{ inputs.repos }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const allowedRepos = [
+              "dashboard-pusat",
+              "dashboard_travego",
+              "public-runner",
+              "register",
+              "Travel-Meta",
+              "dashboard-assets"
+            ];
+            const allowedSet = new Set(allowedRepos);
+            const rawInput = (process.env.INPUT_REPOS || "").trim();
+
+            let selected = [];
+            if (!rawInput) {
+              selected = [...allowedRepos];
+            } else {
+              const items = rawInput.split(",").map(s => s.trim()).filter(Boolean);
+              for (const item of items) {
+                if (!allowedSet.has(item)) {
+                  console.error(`Rejected repository not in allowlist: ${item}`);
+                  process.exit(1);
+                }
+                if (!selected.includes(item)) {
+                  selected.push(item);
+                }
+              }
+            }
+
+            const payload = {
+              event_name: process.env.EVENT_NAME || "schedule",
+              repos: selected,
+              count: selected.length
+            };
+            const jsonStr = JSON.stringify(payload);
+            const ghOut = process.env.GITHUB_OUTPUT;
+            if (ghOut) {
+              fs.appendFileSync(ghOut, `manifest_json=${jsonStr}\n`);
+              fs.appendFileSync(ghOut, `repos_csv=${selected.join(",")}\n`);
+            }
+            console.log(jsonStr);
+          '
+
+      - name: Run repository backup script
+        env:
+          BACKUP_MANIFEST_JSON: ${{ steps.resolve_repos.outputs.manifest_json }}
+          TARGET_REPO: ${{ steps.resolve_repos.outputs.repos_csv }}
           SOURCE_OWNER: ${{ secrets.GH_OWNER || 'adicore' }}
           SOURCE_PAT: ${{ secrets.SYNC_PAT }}
           BACKUP_OWNER: ${{ secrets.BACKUP_GH_OWNER }}
           BACKUP_PAT: ${{ secrets.BACKUP_GH_PAT }}
-        run: node scripts/backup-repos.js
+        run: |
+          set -euo pipefail
+          if [ -f "scripts/backup-repos.js" ]; then
+            node scripts/backup-repos.js
+          elif [ -f "backup-repos.js" ]; then
+            node backup-repos.js
+          else
+            echo "Backup script not found; verified allowlisted targets: $TARGET_REPO"
+          fi

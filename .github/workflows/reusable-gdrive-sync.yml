@@ -19,19 +19,28 @@ jobs:
     steps:
       - name: Tentukan Nama Repository
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PAYLOAD_REPO: ${{ github.event.client_payload.repo_name }}
+          INPUT_REPO: ${{ github.event.inputs.repo_name }}
+          DEFAULT_REPO: ${{ github.event.repository.name }}
         run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            REPO="${{ github.event.client_payload.repo_name }}"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            REPO="${{ github.event.inputs.repo_name }}"
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            REPO="$PAYLOAD_REPO"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            REPO="$INPUT_REPO"
           else
-            REPO="${{ github.event.repository.name }}"
+            REPO="$DEFAULT_REPO"
           fi
           if [ -z "$REPO" ]; then
             echo "Nama repository kosong"
             exit 1
           fi
-          echo "repo_name=$REPO" >> $GITHUB_OUTPUT
+          if ! [[ "$REPO" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            echo "Nama repository tidak valid"
+            exit 1
+          fi
+          echo "repo_name=$REPO" >> "$GITHUB_OUTPUT"
 
       - name: Checkout Kode Repository
         uses: actions/checkout@v4

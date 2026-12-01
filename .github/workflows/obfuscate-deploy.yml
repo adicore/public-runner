@@ -13,7 +13,7 @@ jobs:
       - name: Checkout Private Repository
         uses: actions/checkout@v4
         with:
-          repository: ${{ secrets.MAIN_REPO_OWNER }}/${{ secrets.MAIN_REPO_NAME }}
+          repository: ${{ secrets.MAIN_REPO_OWNER || 'adicore' }}/${{ secrets.MAIN_REPO_NAME || 'dashboard_travego' }}
           token: ${{ secrets.SYNC_PAT }}
           ref: main
 

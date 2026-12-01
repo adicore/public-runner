@@ -25,7 +25,7 @@ jobs:
       - name: Sync & Push Aset Statis ke Repo Publik (jsDelivr / Cloudflare Pages)
         env:
           GH_PAT: ${{ secrets.SYNC_PAT }}
-          GH_OWNER: ${{ secrets.GH_OWNER }}
+          GH_OWNER: ${{ secrets.GH_OWNER || 'adicore' }}
         run: |
           echo "🔄 Menyinkronkan file aset statis secara real-time..."
           
@@ -48,4 +48,4 @@ jobs:
           git diff-index --quiet HEAD || git commit -m "chore: real-time auto-sync static assets"
           git push origin main
           
-          echo "✅ Aset statis berhasil diperbarui secara real-time ke CDN & Cloudflare Pages!"
+          echo "✅ Aset statis berhasil diperbarui secara real-time ke CDN & Cloudflare Pages"

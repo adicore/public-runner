@@ -3,16 +3,23 @@ name: Onboarding Client Deployment
 on:
   workflow_dispatch:
     inputs:
+      worker_name:
+        description: 'Nama Worker Klien (disarankan: tanpa secrets plaintext, data diambil dari D1 Pusat)'
+        required: false
+        type: string
       client_payload:
-        description: 'JSON Payload Data Klien'
-        required: true
+        description: 'JSON Payload Data Klien (opsional / kompatibilitas mundur)'
+        required: false
         type: string
   repository_dispatch:
     types: [onboarding-client]
 
+permissions:
+  contents: read
+
 concurrency:
-  group: onboarding-${{ github.ref }}
-  cancel-in-progress: true
+  group: onboarding-${{ github.event.client_payload.workerName || github.event.inputs.worker_name || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   deploy-client:
@@ -20,21 +27,54 @@ jobs:
     timeout-minutes: 8
 
     steps:
+      - name: Mask Sensitive Payload Values & Validate Input
+        env:
+          RAW_INPUT_PAYLOAD: ${{ github.event.inputs.client_payload || '' }}
+          RAW_DISPATCH_PAYLOAD: ${{ github.event.client_payload && toJson(github.event.client_payload) || '' }}
+          RAW_WORKER_NAME: ${{ github.event.inputs.worker_name || '' }}
+        run: |
+          node -e '
+            const raw = process.env.RAW_INPUT_PAYLOAD || process.env.RAW_DISPATCH_PAYLOAD || "";
+            const workerInput = (process.env.RAW_WORKER_NAME || "").trim();
+            if (!raw && !workerInput) {
+              console.error("Ditolak: worker_name atau client_payload wajib diisi.");
+              process.exit(1);
+            }
+            if (raw) {
+              try {
+                const parsed = JSON.parse(raw);
+                const maskVal = (v) => {
+                  if (typeof v === "string" && v.trim().length >= 6) {
+                    console.log("::add-mask::" + v.trim());
+                  }
+                };
+                ["password", "token", "global_api_key", "CF_API_TOKEN", "CF_GLOBAL_KEY", "GITHUB_PAT", "GITHUB_TOKEN", "JWT_SECRET", "LICENSE_SECRET"].forEach(k => maskVal(parsed[k]));
+                if (parsed.secrets && typeof parsed.secrets === "object") {
+                  Object.values(parsed.secrets).forEach(maskVal);
+                }
+              } catch (e) {
+                console.error("Format JSON client_payload tidak valid.");
+                process.exit(1);
+              }
+            }
+          '
+
       - name: Checkout Private Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: adicore/dashboard-pusat
           token: ${{ secrets.SYNC_PAT }}
           ref: main
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '24'
+          node-version: '24.x'
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm ci --no-audit --no-fund || npm install tweetnacl tweetnacl-sealedbox-js --no-audit --no-fund --prefer-offline
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund --prefer-offline tweetnacl tweetnacl-sealedbox-js
 
       - name: Execute Onboarding Setup
         run: node scripts/onboarding-deploy.js
@@ -43,8 +83,9 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           GITHUB_PAT: ${{ secrets.SYNC_PAT }}
-          PUSAT_WORKER_URL: 'https://dashboard-admin-pusat.accessed.workers.dev'
-          CLIENT_PAYLOAD: ${{ github.event.inputs.client_payload || (github.event.client_payload && toJson(github.event.client_payload)) }}
+          PUSAT_WORKER_URL: ${{ secrets.PUSAT_API_URL || 'https://dashboard-admin-pusat.accessed.workers.dev' }}
+          INPUT_WORKER_NAME: ${{ github.event.inputs.worker_name || '' }}
+          CLIENT_PAYLOAD: ${{ github.event.inputs.client_payload || (github.event.client_payload && toJson(github.event.client_payload)) || '' }}
           PREFIX_WORKER: ${{ vars.PREFIX_WORKER || '' }}
           PREFIX_REPO: ${{ vars.PREFIX_REPO || '' }}
           PREFIX_PAGES: ${{ vars.PREFIX_PAGES || '' }}

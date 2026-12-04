@@ -5,6 +5,9 @@ on:
   repository_dispatch:
     types: [sync-travego-assets]
 
+permissions:
+  contents: read
+
 concurrency:
   group: sync-travego-assets-${{ github.ref }}
   cancel-in-progress: true
@@ -16,11 +19,12 @@ jobs:
 
     steps:
       - name: Checkout Private Repository (dashboard_travego)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: adicore/dashboard_travego
           token: ${{ secrets.SYNC_PAT }}
           ref: main
+          persist-credentials: false
 
       - name: Sync & Push Aset Statis ke Repo Publik (jsDelivr / Cloudflare Pages)
         env:
@@ -28,24 +32,25 @@ jobs:
           GH_OWNER: ${{ secrets.GH_OWNER || 'adicore' }}
         run: |
           echo "🔄 Menyinkronkan file aset statis secara real-time..."
-          
+
           # Clone repository target (dashboard-assets)
-          git clone https://${GH_PAT}@github.com/${GH_OWNER}/dashboard-assets.git temp-assets
-          
+          git clone "https://x-access-token:${GH_PAT}@github.com/${GH_OWNER}/dashboard-assets.git" temp-assets
+
           # Bersihkan folder assets lama di repo publik
           rm -rf temp-assets/assets
-          
+
           # Buat kembali folder assets dan salin seluruh subfolder (termasuk js/modules/)
           mkdir -p temp-assets/assets
           cp -r assets/* temp-assets/assets/
-          
+
           cd temp-assets
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add .
-          
+
           # PENTING: [skip ci] dihapus agar trigger deployment Cloudflare Pages dapat berjalan otomatis
           git diff-index --quiet HEAD || git commit -m "chore: real-time auto-sync static assets"
           git push origin main
-          
+
+                    
           echo "✅ Aset statis berhasil diperbarui secara real-time ke CDN & Cloudflare Pages"

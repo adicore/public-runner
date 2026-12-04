@@ -9,6 +9,10 @@ on:
         description: 'Nama Worker Klien yang akan dihapus permanen (contoh: cms-namaklien atau namaklien)'
         required: true
         type: string
+      confirm_nuke:
+        description: 'Ketik CONFIRM_NUKE untuk mengonfirmasi penghapusan permanen'
+        required: true
+        type: string
       job_id:
         description: 'ID Job Notifikasi dari Dashboard Pusat (opsional)'
         required: false
@@ -20,6 +24,9 @@ on:
         default: 'Manual dispatch via GitHub Actions'
         type: string
 
+permissions:
+  contents: read
+
 concurrency:
   group: nuke-client-${{ github.event.client_payload.worker_name || github.event.inputs.worker_name || github.run_id }}
   cancel-in-progress: false
@@ -30,17 +37,54 @@ jobs:
     timeout-minutes: 10
 
     steps:
+      - name: Validate Authorization & Input Guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_WORKER: ${{ github.event.inputs.worker_name || '' }}
+          INPUT_CONFIRM: ${{ github.event.inputs.confirm_nuke || '' }}
+          PAYLOAD_WORKER: ${{ github.event.client_payload.worker_name || github.event.client_payload.workerName || '' }}
+          PAYLOAD_APPROVED: ${{ github.event.client_payload.admin_approved || '' }}
+          PAYLOAD_TRIGGERED_BY: ${{ github.event.client_payload.triggered_by || '' }}
+          PAYLOAD_JOB_ID: ${{ github.event.client_payload.job_id || '' }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$INPUT_CONFIRM" != "CONFIRM_NUKE" ]; then
+              echo "Ditolak: Konfirmasi harus tepat 'CONFIRM_NUKE'."
+              exit 1
+            fi
+            TARGET_WORKER="$INPUT_WORKER"
+          elif [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            if [ "$PAYLOAD_APPROVED" != "true" ] || [ -z "$PAYLOAD_JOB_ID" ]; then
+              echo "Ditolak: repository_dispatch nuke-client wajib menyertakan admin_approved=true dan job_id yang valid."
+              exit 1
+            fi
+            if [ "$PAYLOAD_TRIGGERED_BY" = "auto_telemetry" ]; then
+              echo "Ditolak: pemicu otomatis telemetri dilarang mengeksekusi nuke."
+              exit 1
+            fi
+            TARGET_WORKER="$PAYLOAD_WORKER"
+          else
+            echo "Event tidak diizinkan: $EVENT_NAME"
+            exit 1
+          fi
+
+          if ! [[ "$TARGET_WORKER" =~ ^[a-zA-Z0-9_-]{2,64}$ ]]; then
+            echo "Ditolak: format worker_name tidak valid."
+            exit 1
+          fi
+
       - name: Checkout Private Repository (dashboard-pusat)
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: adicore/dashboard-pusat
           token: ${{ secrets.SYNC_PAT }}
           ref: main
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '24'
+          node-version: '24.x'
           cache: 'npm'
 
       - name: Install Dependencies

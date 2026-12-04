@@ -8,6 +8,10 @@ on:
       repo_name:
         description: 'Nama repo yang akan disinkronkan'
         required: true
+        type: string
+
+permissions:
+  contents: read
 
 concurrency:
   group: gdrive-sync-${{ github.event.client_payload.repo_name || github.event.inputs.repo_name || github.event.repository.name }}
@@ -16,42 +20,52 @@ concurrency:
 jobs:
   sync-to-gdrive:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     steps:
-      - name: Tentukan Nama Repository
+      - name: Tentukan & Validasi Nama Repository
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PAYLOAD_REPO: ${{ github.event.client_payload.repo_name }}
-          INPUT_REPO: ${{ github.event.inputs.repo_name }}
+          DISPATCH_REPO: ${{ github.event.client_payload.repo_name || '' }}
+          INPUT_REPO: ${{ github.event.inputs.repo_name || '' }}
           DEFAULT_REPO: ${{ github.event.repository.name }}
         run: |
           if [ "$EVENT_NAME" = "repository_dispatch" ]; then
-            REPO="$PAYLOAD_REPO"
+            REPO="$DISPATCH_REPO"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             REPO="$INPUT_REPO"
           else
             REPO="$DEFAULT_REPO"
           fi
+
           if [ -z "$REPO" ]; then
             echo "Nama repository kosong"
             exit 1
           fi
-          if ! [[ "$REPO" =~ ^[a-zA-Z0-9._-]+$ ]]; then
-            echo "Nama repository tidak valid"
-            exit 1
-          fi
+
+          case "$REPO" in
+            dashboard-pusat|dashboard_travego|public-runner|register|Travel-Meta|dashboard-assets)
+              ;;
+            *)
+              echo "Repository tidak diizinkan untuk sinkronisasi otomatis: $REPO"
+              exit 1
+              ;;
+          esac
+
           echo "repo_name=$REPO" >> "$GITHUB_OUTPUT"
 
       - name: Checkout Kode Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: adicore/${{ steps.meta.outputs.repo_name }}
           token: ${{ secrets.SYNC_PAT }}
+          persist-credentials: false
 
       - name: Install Rclone (di /tmp agar tidak mengotori folder repo)
         run: |
           cd /tmp
-          curl -sO https://downloads.rclone.org/rclone-current-linux-amd64.zip
+          curl -fsSLO https://downloads.rclone.org/rclone-current-linux-amd64.zip
           unzip -q rclone-current-linux-amd64.zip
           sudo cp rclone-*-linux-amd64/rclone /usr/local/bin/
           sudo chmod +x /usr/local/bin/rclone

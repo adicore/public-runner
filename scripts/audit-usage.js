@@ -2,18 +2,25 @@
 import fetch from 'node-fetch';
 
 const PUSAT_API_URL = process.env.PUSAT_API_URL ? process.env.PUSAT_API_URL.replace(/\/$/, '') : '';
-const ADMIN_PASSWORD = process.env.MASS_UPDATE_PASSWORD;
-const CF_ACCESS_CLIENT_ID = process.env.CF_ACCESS_CLIENT_ID || '';
-const CF_ACCESS_CLIENT_SECRET = process.env.CF_ACCESS_CLIENT_SECRET || '';
+const ADMIN_PASSWORD = (process.env.MASS_UPDATE_PASSWORD || '').trim();
+const CF_ACCESS_CLIENT_ID = (process.env.CF_ACCESS_CLIENT_ID || '').trim();
+const CF_ACCESS_CLIENT_SECRET = (process.env.CF_ACCESS_CLIENT_SECRET || '').trim();
 
-// Helper untuk menyusun header request ke Worker Pusat (termasuk bypass Zero Trust)
+// Helper untuk menyusun header request ke Worker Pusat (termasuk bypass Zero Trust & X-Admin-Password)
 function getPusatHeaders() {
   const headers = { 'Content-Type': 'application/json' };
   if (CF_ACCESS_CLIENT_ID && CF_ACCESS_CLIENT_SECRET) {
     headers['CF-Access-Client-Id'] = CF_ACCESS_CLIENT_ID;
     headers['CF-Access-Client-Secret'] = CF_ACCESS_CLIENT_SECRET;
   }
+  if (ADMIN_PASSWORD) {
+    headers['X-Admin-Password'] = ADMIN_PASSWORD;
+  }
   return headers;
+}
+
+function cleanToken(raw) {
+  return String(raw || '').replace(/^(Bearer\s+|token\s+)+/i, '').replace(/[\s'"]/g, '').trim();
 }
 
 async function runAudit() {
@@ -40,24 +47,31 @@ async function runAudit() {
   }
 
   if (!masterRes.ok || masterData.error) {
-    console.error("❌ Gagal menarik master data:", masterData);
+    console.error("❌ Gagal menarik master data (HTTP " + masterRes.status + "):", masterData.error || 'Unknown error');
     process.exit(1);
   }
 
-  const clients = masterData.clients || [];
+  const clients = Array.isArray(masterData.clients) ? masterData.clients : [];
   console.log(`Ditemukan ${clients.length} klien untuk diaudit.`);
   const auditResults = [];
 
   for (const client of clients) {
     let settings = {};
-    try { settings = JSON.parse(client.settings || '{}'); } catch(e){}
-    const secrets = settings.secrets || {};
-    
-    const cfEmail = secrets.CF_EMAIL || settings.CF_EMAIL;
-    const cfGlobalKey = secrets.CF_GLOBAL_KEY || settings.CF_GLOBAL_KEY;
-    const accountId = client.account_id || settings.CF_ACCOUNT_ID;
-    const githubOwner = settings.GITHUB_OWNER || secrets.GITHUB_OWNER;
-    const githubPat = secrets.GITHUB_PAT || secrets.GITHUB_TOKEN;
+    try {
+      settings = typeof client.settings === 'string'
+        ? JSON.parse(client.settings || '{}')
+        : (client.settings || {});
+    } catch (e) {
+      settings = {};
+    }
+    const secrets = (settings && typeof settings.secrets === 'object') ? settings.secrets : {};
+
+    const cfEmail = String(secrets.CF_EMAIL || settings.CF_EMAIL || '').trim();
+    const cfGlobalKey = cleanToken(secrets.CF_GLOBAL_KEY || settings.CF_GLOBAL_KEY || '');
+    const cfApiToken = cleanToken(client.token || secrets.CF_API_TOKEN || settings.CF_API_TOKEN || '');
+    const accountId = cleanToken(client.account_id || settings.CF_ACCOUNT_ID || '');
+    const githubOwner = String(settings.GITHUB_OWNER || secrets.GITHUB_OWNER || '').trim();
+    const githubPat = cleanToken(secrets.GITHUB_PAT || secrets.GITHUB_TOKEN || '');
 
     const metrics = {
       worker_name: client.worker_name,
@@ -68,7 +82,17 @@ async function runAudit() {
       github: { minutes_used: 0, minutes_limit: 2000 }
     };
 
-    if (cfEmail && cfGlobalKey && accountId) {
+    const cfHeaders = {};
+    if (cfEmail && cfGlobalKey) {
+      cfHeaders['X-Auth-Email'] = cfEmail;
+      cfHeaders['X-Auth-Key'] = cfGlobalKey;
+      cfHeaders['Content-Type'] = 'application/json';
+    } else if (cfApiToken) {
+      cfHeaders['Authorization'] = `Bearer ${cfApiToken}`;
+      cfHeaders['Content-Type'] = 'application/json';
+    }
+
+    if (accountId && Object.keys(cfHeaders).length > 0) {
       try {
         const datetimeStart = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
         const graphqlQuery = {
@@ -93,30 +117,31 @@ async function runAudit() {
 
         const cfRes = await fetch('https://api.cloudflare.com/client/v4/graphql', {
           method: 'POST',
-          headers: {
-            'X-Auth-Email': cfEmail,
-            'X-Auth-Key': cfGlobalKey,
-            'Content-Type': 'application/json'
-          },
+          headers: cfHeaders,
           body: JSON.stringify(graphqlQuery)
         });
-        const cfData = await cfRes.json();
-        const accountData = cfData?.data?.viewer?.accounts?.[0];
 
-        if (accountData) {
-          const workerData = accountData.workersInvocationsAdaptive?.[0];
-          if (workerData) {
-            metrics.worker.requests_24h = workerData.sum?.requests || 0;
-            metrics.worker.errors_24h = workerData.sum?.errors || 0;
-            metrics.worker.cpu_avg_ms = ((workerData.quantiles?.cpuTimeP50 || 0) / 1000).toFixed(2);
-            metrics.worker.cpu_p99_ms = ((workerData.quantiles?.cpuTimeP99 || 0) / 1000).toFixed(2);
+        if (cfRes.ok) {
+          const cfData = await cfRes.json();
+          const accountData = cfData?.data?.viewer?.accounts?.[0];
+
+          if (accountData) {
+            const workerData = accountData.workersInvocationsAdaptive?.[0];
+            if (workerData) {
+              metrics.worker.requests_24h = workerData.sum?.requests || 0;
+              metrics.worker.errors_24h = workerData.sum?.errors || 0;
+              metrics.worker.cpu_avg_ms = ((workerData.quantiles?.cpuTimeP50 || 0) / 1000).toFixed(2);
+              metrics.worker.cpu_p99_ms = ((workerData.quantiles?.cpuTimeP99 || 0) / 1000).toFixed(2);
+            }
+
+            const kvOps = accountData.kvOperationsAdaptive || [];
+            kvOps.forEach(op => {
+              if (op.dimensions?.action === 'read') metrics.kv.reads_24h += op.sum?.requests || 0;
+              if (op.dimensions?.action === 'write') metrics.kv.writes_24h += op.sum?.requests || 0;
+            });
           }
-
-          const kvOps = accountData.kvOperationsAdaptive || [];
-          kvOps.forEach(op => {
-            if (op.dimensions?.action === 'read') metrics.kv.reads_24h += op.sum?.requests || 0;
-            if (op.dimensions?.action === 'write') metrics.kv.writes_24h += op.sum?.requests || 0;
-          });
+        } else {
+          console.warn(`⚠️ Cloudflare GraphQL HTTP ${cfRes.status} untuk ${client.worker_name}`);
         }
       } catch (err) {
         console.error(`Gagal audit Cloudflare (${client.worker_name}):`, err.message);
@@ -125,7 +150,7 @@ async function runAudit() {
 
     if (githubOwner && githubPat) {
       try {
-        const ghRes = await fetch(`https://api.github.com/users/${githubOwner}/settings/billing/actions`, {
+        const ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(githubOwner)}/settings/billing/actions`, {
           headers: {
             'Authorization': `Bearer ${githubPat}`,
             'Accept': 'application/vnd.github+json',
@@ -167,7 +192,7 @@ async function runAudit() {
   }
 
   if (!saveRes.ok || saveResult.error) {
-    console.error("❌ Gagal menyimpan ke D1 Pusat:", saveResult);
+    console.error("❌ Gagal menyimpan ke D1 Pusat:", saveResult.error || 'Unknown error');
     process.exit(1);
   }
 

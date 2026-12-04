@@ -5,6 +5,8 @@ on:
   repository_dispatch:
     types: [deploy-worker-pusat]
 
+permissions: {}
+
 concurrency:
   group: deploy-pusat-${{ github.ref }}
   cancel-in-progress: true
@@ -14,24 +16,27 @@ jobs:
     runs-on: ubuntu-latest
     name: Deploy Worker Pusat ke Cloudflare
     timeout-minutes: 5
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout Private Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: adicore/dashboard-pusat
           token: ${{ secrets.SYNC_PAT }}
           ref: main
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '24'
-          cache: 'npm'
+          node-version: "24.x"
+          cache: "npm"
 
       - name: Deploy Worker Pusat ke Cloudflare
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: "latest"
+          wranglerVersion: "4.168.0"

@@ -17,10 +17,10 @@ const TARGET_WORKERS = (process.env.PERSONAL_WORKERS || 'dashboard-admin-pusat,d
 
 const EXPORT_DIR = path.resolve('./gdrive_cf_export');
 const SYNC_TIMESTAMP = new Date().toISOString();
-const SENSITIVE_KEY_PATTERN = /(TOKEN|SECRET|PASSWORD|GLOBAL_KEY|API_KEY|PRIVATE_KEY|AUTH|CREDENTIAL|TOTP)/i;
+const SENSITIVE_KEY_PATTERN = /(TOKEN|SECRET|PASSWORD|PASS|PWD|GLOBAL_KEY|API_KEY|PRIVATE_KEY|SIGNING|AUTH|CREDENTIAL|TOTP|WEBHOOK|DSN|COOKIE|SESSION|CERT|SALT)/i;
 
 // ============================================================================
-// HELPER: CSV (RFC-4180 + UTF-8 BOM UNTUK EXCEL & GOOGLE SHEETS)
+// HELPER: CSV (RFC-4180 + UTF-8 BOM + FORMULA INJECTION SANITIZER)
 // ============================================================================
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -28,7 +28,11 @@ function ensureDir(dirPath) {
 
 function escapeCsvCell(value) {
   if (value === null || value === undefined) return '';
-  const str = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  let str = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  // Cegah eksekusi formula Excel / Google Sheets saat file CSV dibuka
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (str.includes('"') || str.includes(',') || str.includes('\n') || str.includes('\r')) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -93,7 +97,11 @@ function formatBindingReference(binding) {
       return '***MASKED_VARIABLE***';
     }
     const val = binding.text !== undefined ? binding.text : binding.json;
-    return typeof val === 'object' ? JSON.stringify(val) : String(val ?? '');
+    const serialized = typeof val === 'object' ? JSON.stringify(val) : String(val ?? '');
+    if (SENSITIVE_KEY_PATTERN.test(serialized)) {
+      return '***MASKED_VALUE***';
+    }
+    return serialized;
   }
   if (binding.type === 'd1') return `d1_id:${binding.id || ''}`;
   if (binding.type === 'kv_namespace') return `kv_id:${binding.namespace_id || ''}`;

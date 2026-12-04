@@ -5,26 +5,35 @@ on:
     types: [trigger-cms-build]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: obfuscate-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout Private Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          repository: ${{ secrets.MAIN_REPO_OWNER || 'adicore' }}/${{ secrets.MAIN_REPO_NAME || 'dashboard_travego' }}
+          repository: ${{ secrets.MAIN_REPO_OWNER }}/${{ secrets.MAIN_REPO_NAME }}
           token: ${{ secrets.SYNC_PAT }}
           ref: main
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '24'
+          node-version: '24.x'
 
       - name: Auto-Inject Security Guard & Obfuscate All JS
         run: |
-          npm install -g javascript-obfuscator
+          npm install -g --no-audit --no-fund javascript-obfuscator@4.1.1
           mkdir -p dist/assets/js dist/assets/css
 
           # 1. Salin seluruh isi assets/js termasuk subfolder (modules/) ke dist/assets/js
@@ -44,7 +53,7 @@ jobs:
           cp -r assets/css/* dist/assets/css/
 
       - name: Deploy to Cloudflare Pages via Wrangler
-        run: npx wrangler pages deploy dist --project-name=static-files-cms
+        run: npx --yes wrangler@3.114.1 pages deploy dist --project-name=static-files-cms
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -1,101 +1,145 @@
 // scripts/backup-repos.js
-// Engine otomatis untuk membackup (mirror) repository GitHub utama ke akun GitHub cadangan.
-// Dijalankan melalui GitHub Actions pada repo publik public-runner (Node.js 24 ESM).
-
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
 import os from 'node:os';
+import path from 'node:path';
 
-const TARGET_REPO = String(process.env.TARGET_REPO || '').trim();
-const SOURCE_OWNER = String(process.env.SOURCE_OWNER || 'adicore').trim();
+const SOURCE_OWNER = String(process.env.SOURCE_OWNER || '').trim();
 const SOURCE_PAT = String(process.env.SOURCE_PAT || '').trim();
 const BACKUP_OWNER = String(process.env.BACKUP_OWNER || '').trim();
 const BACKUP_PAT = String(process.env.BACKUP_PAT || '').trim();
+const RAW_TARGET_REPO = String(process.env.TARGET_REPO || '').trim();
+const RAW_MANIFEST_JSON = String(process.env.BACKUP_MANIFEST_JSON || '').trim();
 
-function maskSecret(secret) {
-  if (secret) {
-    console.log(`::add-mask::${secret}`);
+const REPO_NAME_REGEX = /^[A-Za-z0-9._-]+$/;
+
+function parseRepoTargets() {
+  const seen = new Set();
+  const targets = [];
+
+  const addRepo = (rawName) => {
+    const clean = String(rawName || '').trim();
+    if (!clean || seen.has(clean)) return;
+    if (!REPO_NAME_REGEX.test(clean)) {
+      throw new Error(`Nama repository tidak valid: "${clean}"`);
+    }
+    seen.add(clean);
+    targets.push(clean);
+  };
+
+  if (RAW_MANIFEST_JSON) {
+    try {
+      const manifest = JSON.parse(RAW_MANIFEST_JSON);
+      if (Array.isArray(manifest?.repos)) {
+        for (const item of manifest.repos) {
+          addRepo(item);
+        }
+      }
+    } catch (err) {
+      console.warn(`[WARN] Gagal mem-parsing BACKUP_MANIFEST_JSON, fallback ke TARGET_REPO: ${err.message}`);
+    }
+  }
+
+  if (targets.length === 0 && RAW_TARGET_REPO) {
+    for (const item of RAW_TARGET_REPO.split(',')) {
+      addRepo(item);
+    }
+  }
+
+  return targets;
+}
+
+function buildGitHubHeaders(token) {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'public-runner-repo-mirror-backup'
+  };
+}
+
+function buildGitAuthHeader(token) {
+  const basicAuth = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
+  return `AUTHORIZATION: basic ${basicAuth}`;
+}
+
+function sanitizeLogText(text) {
+  let output = String(text || '');
+  for (const secret of [SOURCE_PAT, BACKUP_PAT]) {
+    if (secret) {
+      output = output.split(secret).join('***');
+    }
+  }
+  return output;
+}
+
+function runGit(args, options = {}) {
+  try {
+    return execFileSync('git', args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      ...options
+    });
+  } catch (err) {
+    const stderr = sanitizeLogText(err?.stderr || '');
+    const stdout = sanitizeLogText(err?.stdout || '');
+    const msg = sanitizeLogText(err?.message || 'Git command failed');
+    throw new Error([msg, stderr, stdout].filter(Boolean).join(' | '));
   }
 }
 
-function buildBasicAuthHeader(pat) {
-  const token = Buffer.from(`x-access-token:${pat}`, 'utf8').toString('base64');
-  return `AUTHORIZATION: basic ${token}`;
-}
-
-function runGit(args, cwd, extraHeader = '') {
-  const fullArgs = [];
-  if (extraHeader) {
-    fullArgs.push('-c', `http.https://github.com/.extraheader=${extraHeader}`);
-  }
-  fullArgs.push(...args);
-
-  return execFileSync('git', fullArgs, {
-    cwd,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    encoding: 'utf8',
-    maxBuffer: 50 * 1024 * 1024
-  });
-}
-
-function listRefs(bareDir, refPrefix) {
-  // Menggunakan git for-each-ref agar selalu mengembalikan exit code 0 meskipun jumlah branch/tag = 0
-  const output = runGit(['for-each-ref', '--format=%(refname)', refPrefix], bareDir).trim();
-  return output ? output.split(/\r?\n/).filter(Boolean) : [];
-}
-
-async function githubApi(endpoint, pat, options = {}) {
-  const res = await fetch(`https://api.github.com${endpoint}`, {
-    method: options.method || 'GET',
-    headers: {
-      'Accept': 'application/vnd.github+json',
-      'Authorization': `Bearer ${pat}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'public-runner-repo-backup',
-      ...(options.body ? { 'Content-Type': 'application/json' } : {})
-    },
-    body: options.body ? JSON.stringify(options.body) : undefined
-  });
-
+async function fetchJsonSafe(url, options = {}) {
+  const res = await fetch(url, options);
   const text = await res.text();
   let data = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = { raw: text };
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = { raw: text };
+    }
   }
-
-  return { ok: res.ok, status: res.status, data };
+  return { res, data, text };
 }
 
-async function ensureBackupRepoExists(repoName, sourceInfo) {
-  const check = await githubApi(`/repos/${encodeURIComponent(BACKUP_OWNER)}/${encodeURIComponent(repoName)}`, BACKUP_PAT);
-  if (check.ok) {
-    console.log(`[BACKUP] Repo tujuan ${BACKUP_OWNER}/${repoName} sudah tersedia (private: ${Boolean(check.data?.private)}).`);
+async function verifySourceRepo(repoName) {
+  const url = `https://api.github.com/repos/${encodeURIComponent(SOURCE_OWNER)}/${encodeURIComponent(repoName)}`;
+  const { res, data, text } = await fetchJsonSafe(url, {
+    headers: buildGitHubHeaders(SOURCE_PAT)
+  });
+
+  if (!res.ok) {
+    throw new Error(
+      `Repo sumber ${SOURCE_OWNER}/${repoName} tidak dapat diakses (HTTP ${res.status}): ${text.slice(0, 300)}`
+    );
+  }
+
+  return data;
+}
+
+async function ensureBackupRepoExists(repoName, sourceMeta) {
+  const checkUrl = `https://api.github.com/repos/${encodeURIComponent(BACKUP_OWNER)}/${encodeURIComponent(repoName)}`;
+  const { res: checkRes, text: checkText } = await fetchJsonSafe(checkUrl, {
+    headers: buildGitHubHeaders(BACKUP_PAT)
+  });
+
+  if (checkRes.ok) {
     return;
   }
 
-  if (check.status !== 404) {
-    throw new Error(`Gagal memeriksa repo tujuan ${BACKUP_OWNER}/${repoName} (HTTP ${check.status}): ${JSON.stringify(check.data)}`);
+  if (checkRes.status !== 404) {
+    throw new Error(
+      `Gagal memeriksa repo tujuan ${BACKUP_OWNER}/${repoName} (HTTP ${checkRes.status}): ${checkText.slice(0, 300)}`
+    );
   }
 
-  console.log(`[BACKUP] Repo tujuan ${BACKUP_OWNER}/${repoName} belum ada. Membuat repository baru (private)...`);
-
-  // Cek apakah BACKUP_OWNER adalah akun personal milik BACKUP_PAT atau sebuah Organization
-  const me = await githubApi('/user', BACKUP_PAT);
-  if (!me.ok || !me.data?.login) {
-    throw new Error(`Token BACKUP_GH_PAT tidak valid atau gagal membaca profil akun cadangan (HTTP ${me.status}).`);
-  }
-
-  const isPersonalAccount = me.data.login.toLowerCase() === BACKUP_OWNER.toLowerCase();
-  const createEndpoint = isPersonalAccount
-    ? '/user/repos'
-    : `/orgs/${encodeURIComponent(BACKUP_OWNER)}/repos`;
+  console.log(`[BACKUP] Repo tujuan ${BACKUP_OWNER}/${repoName} belum ada. Membuat repository backup otomatis...`);
 
   const payload = {
     name: repoName,
-    description: sourceInfo?.description || `Automated mirror backup of ${SOURCE_OWNER}/${repoName}`,
+    description: sourceMeta?.description
+      ? `[Mirror Backup] ${sourceMeta.description}`.slice(0, 350)
+      : `Mirror backup dari ${SOURCE_OWNER}/${repoName}`,
     private: true,
     has_issues: false,
     has_projects: false,
@@ -103,93 +147,152 @@ async function ensureBackupRepoExists(repoName, sourceInfo) {
     auto_init: false
   };
 
-  const created = await githubApi(createEndpoint, BACKUP_PAT, {
+  // Cek apakah BACKUP_OWNER adalah akun user terautentikasi atau organization
+  const meRes = await fetchJsonSafe('https://api.github.com/user', {
+    headers: buildGitHubHeaders(BACKUP_PAT)
+  });
+  const authenticatedLogin = String(meRes?.data?.login || '').trim().toLowerCase();
+  const isUserAccount = authenticatedLogin && authenticatedLogin === BACKUP_OWNER.toLowerCase();
+
+  const createUrl = isUserAccount
+    ? 'https://api.github.com/user/repos'
+    : `https://api.github.com/orgs/${encodeURIComponent(BACKUP_OWNER)}/repos`;
+
+  const { res: createRes, text: createText } = await fetchJsonSafe(createUrl, {
     method: 'POST',
-    body: payload
+    headers: {
+      ...buildGitHubHeaders(BACKUP_PAT),
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
   });
 
-  if (!created.ok) {
-    throw new Error(`Gagal membuat repo tujuan ${BACKUP_OWNER}/${repoName} (HTTP ${created.status}): ${JSON.stringify(created.data)}`);
+  if (!createRes.ok && createRes.status !== 422) {
+    throw new Error(
+      `Gagal membuat repo tujuan ${BACKUP_OWNER}/${repoName} (HTTP ${createRes.status}): ${createText.slice(0, 300)}`
+    );
   }
-
-  console.log(`[BACKUP] Berhasil membuat repo private ${BACKUP_OWNER}/${repoName}.`);
 }
 
-async function main() {
-  maskSecret(SOURCE_PAT);
-  maskSecret(BACKUP_PAT);
-
-  if (!TARGET_REPO) {
-    throw new Error('Environment variable TARGET_REPO wajib diisi.');
+function pruneUnsupportedGitHubRefs(mirrorDir) {
+  const refsRaw = runGit(['show-ref'], { cwd: mirrorDir });
+  const lines = refsRaw.split(/\r?\n/).filter(Boolean);
+  for (const line of lines) {
+    const parts = line.trim().split(/\s+/);
+    const refName = parts[1] || '';
+    if (
+      refName.startsWith('refs/pull/') ||
+      refName.startsWith('refs/environments/') ||
+      refName.startsWith('refs/remotes/')
+    ) {
+      runGit(['update-ref', '-d', refName], { cwd: mirrorDir });
+    }
   }
-  if (!SOURCE_PAT) {
-    throw new Error('Secret SYNC_PAT belum diatur pada repository public-runner.');
+}
+
+function hasAnyGitRefs(mirrorDir) {
+  try {
+    const refsRaw = runGit(['show-ref'], { cwd: mirrorDir }).trim();
+    return Boolean(refsRaw);
+  } catch {
+    return false;
   }
-  if (!BACKUP_OWNER) {
-    throw new Error('Secret BACKUP_GH_OWNER (username akun GitHub cadangan) belum diatur pada public-runner.');
-  }
-  if (!BACKUP_PAT) {
-    throw new Error('Secret BACKUP_GH_PAT (Personal Access Token akun GitHub cadangan) belum diatur pada public-runner.');
-  }
+}
 
-  console.log(`====================================================`);
-  console.log(`[BACKUP] Memulai mirror backup: ${SOURCE_OWNER}/${TARGET_REPO} -> ${BACKUP_OWNER}/${TARGET_REPO}`);
-  console.log(`====================================================`);
+async function backupSingleRepo(repoName) {
+  console.log('==================================================');
+  console.log(`[BACKUP] Memulai mirror backup: ${SOURCE_OWNER}/${repoName} -> ${BACKUP_OWNER}/${repoName}`);
+  console.log('==================================================');
 
-  // 1. Verifikasi repo sumber & ambil metadata (deskripsi)
-  const sourceCheck = await githubApi(`/repos/${encodeURIComponent(SOURCE_OWNER)}/${encodeURIComponent(TARGET_REPO)}`, SOURCE_PAT);
-  if (!sourceCheck.ok) {
-    throw new Error(`Repo sumber ${SOURCE_OWNER}/${TARGET_REPO} tidak dapat diakses (HTTP ${sourceCheck.status}): ${JSON.stringify(sourceCheck.data)}`);
-  }
+  const sourceMeta = await verifySourceRepo(repoName);
+  await ensureBackupRepoExists(repoName, sourceMeta);
 
-  // 2. Pastikan repo tujuan ada di akun cadangan (otomatis buat sebagai private jika belum ada)
-  await ensureBackupRepoExists(TARGET_REPO, sourceCheck.data);
-
-  // 3. Clone bare repository sumber ke direktori sementara (mengunduh 100% seluruh riwayat commit, branch, & tag)
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), `backup-${TARGET_REPO}-`));
-  const bareDir = path.join(tempRoot, `${TARGET_REPO}.git`);
-  const sourceUrl = `https://github.com/${SOURCE_OWNER}/${TARGET_REPO}.git`;
-  const backupUrl = `https://github.com/${BACKUP_OWNER}/${TARGET_REPO}.git`;
-
-  const sourceHeader = buildBasicAuthHeader(SOURCE_PAT);
-  const backupHeader = buildBasicAuthHeader(BACKUP_PAT);
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), `gh-backup-${repoName}-`));
+  const mirrorDir = path.join(tempRoot, `${repoName}.git`);
 
   try {
-    console.log(`[CLONE] Mengunduh seluruh branch, tag, dan riwayat commit dari ${SOURCE_OWNER}/${TARGET_REPO}...`);
-    runGit(['clone', '--bare', sourceUrl, bareDir], tempRoot, sourceHeader);
+    const sourceUrl = `https://github.com/${encodeURIComponent(SOURCE_OWNER)}/${encodeURIComponent(repoName)}.git`;
+    const backupUrl = `https://github.com/${encodeURIComponent(BACKUP_OWNER)}/${encodeURIComponent(repoName)}.git`;
 
-    // Cek daftar branch & tag menggunakan git for-each-ref (aman saat tag kosong)
-    const heads = listRefs(bareDir, 'refs/heads');
-    const tags = listRefs(bareDir, 'refs/tags');
-    console.log(`[INFO] Ditemukan ${heads.length} branch dan ${tags.length} tag pada ${SOURCE_OWNER}/${TARGET_REPO}.`);
+    runGit([
+      '-c',
+      `http.https://github.com/.extraheader=${buildGitAuthHeader(SOURCE_PAT)}`,
+      'clone',
+      '--mirror',
+      sourceUrl,
+      mirrorDir
+    ]);
 
-    if (heads.length === 0 && tags.length === 0) {
-      console.log(`[SKIP] Repository ${SOURCE_OWNER}/${TARGET_REPO} masih kosong (0 commit). Melewati proses push.`);
-      return;
+    if (!hasAnyGitRefs(mirrorDir)) {
+      console.log(`[SKIP] ${SOURCE_OWNER}/${repoName} masih kosong (belum ada commit/branch).`);
+      return { repo: repoName, status: 'skipped', reason: 'Repository kosong' };
     }
 
-    // 4. Push seluruh branches & tags beserta seluruh riwayat commit ke akun cadangan
-    console.log(`[PUSH] Menyinkronkan semua branch, tag, dan riwayat commit ke ${BACKUP_OWNER}/${TARGET_REPO}...`);
-    const pushArgs = ['push', '--prune', backupUrl];
-    if (heads.length > 0) {
-      pushArgs.push('+refs/heads/*:refs/heads/*');
-    }
-    if (tags.length > 0) {
-      pushArgs.push('+refs/tags/*:refs/tags/*');
-    }
+    pruneUnsupportedGitHubRefs(mirrorDir);
 
-    const pushOutput = runGit(pushArgs, bareDir, backupHeader);
-    if (pushOutput.trim()) {
-      console.log(pushOutput.trim());
-    }
+    runGit(
+      [
+        '-c',
+        `http.https://github.com/.extraheader=${buildGitAuthHeader(BACKUP_PAT)}`,
+        'push',
+        '--mirror',
+        '--prune',
+        backupUrl
+      ],
+      { cwd: mirrorDir }
+    );
 
-    console.log(`[SUCCESS] Backup ${SOURCE_OWNER}/${TARGET_REPO} -> ${BACKUP_OWNER}/${TARGET_REPO} selesai 100%!`);
+    console.log(`[OK] Mirror backup berhasil: ${SOURCE_OWNER}/${repoName} -> ${BACKUP_OWNER}/${repoName}`);
+    return { repo: repoName, status: 'success' };
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 }
 
-main().catch((err) => {
-  console.error(`[ERROR] Backup gagal untuk ${TARGET_REPO}:`, err.message);
-  process.exit(1);
-});
+async function main() {
+  if (!SOURCE_OWNER || !SOURCE_PAT || !BACKUP_OWNER || !BACKUP_PAT) {
+    console.error('[ERROR] Environment wajib (SOURCE_OWNER, SOURCE_PAT, BACKUP_OWNER, BACKUP_PAT) belum lengkap.');
+    process.exit(1);
+  }
+
+  let targets = [];
+  try {
+    targets = parseRepoTargets();
+  } catch (err) {
+    console.error(`[ERROR] Konfigurasi daftar repository tidak valid: ${err.message}`);
+    process.exit(1);
+  }
+
+  if (targets.length === 0) {
+    console.error('[ERROR] Tidak ada target repository yang ditemukan dari BACKUP_MANIFEST_JSON maupun TARGET_REPO.');
+    process.exit(1);
+  }
+
+  console.log(`[INFO] Ditemukan ${targets.length} repository target: ${targets.join(', ')}`);
+
+  const results = [];
+  for (const repoName of targets) {
+    try {
+      const result = await backupSingleRepo(repoName);
+      results.push(result);
+    } catch (err) {
+      const safeMsg = sanitizeLogText(err?.message || String(err));
+      console.error(`[ERROR] Backup gagal untuk ${repoName}: ${safeMsg}`);
+      results.push({ repo: repoName, status: 'failed', error: safeMsg });
+    }
+  }
+
+  const succeeded = results.filter((r) => r.status === 'success').length;
+  const skipped = results.filter((r) => r.status === 'skipped').length;
+  const failed = results.filter((r) => r.status === 'failed');
+
+  console.log('==================================================');
+  console.log(`[SUMMARY] Total: ${results.length} | Berhasil: ${succeeded} | Dilewati: ${skipped} | Gagal: ${failed.length}`);
+  console.log('==================================================');
+
+  if (failed.length > 0) {
+    process.exit(1);
+  }
+}
+
+main();

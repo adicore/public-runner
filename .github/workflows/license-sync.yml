@@ -36,6 +36,9 @@ jobs:
       - name: Execute License Push to Client KVs
         env:
           WORKER_PUSAT_URL: ${{ secrets.PUSAT_API_URL }}
+          JOB_PAYLOAD: ${{ github.event.client_payload && toJson(github.event.client_payload) || '' }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MASS_UPDATE_PASSWORD: ${{ secrets.MASS_UPDATE_PASSWORD }}
           CF_GLOBAL_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}

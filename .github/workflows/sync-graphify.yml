@@ -1,4 +1,4 @@
-name: Sync Graphify Output (CLI graphifyy, Sanitized Logs)
+name: Sync Graphify Output (Auto graphifyy, Sanitized Logs)
 
 on:
   push:
@@ -35,13 +35,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout Runner Script
+      - name: Checkout Runner Scripts
         uses: actions/checkout@v4
         with:
           ref: main
           persist-credentials: false
           show-progress: false
-          sparse-checkout: scripts/sync-graphify.js
+          sparse-checkout: |
+            scripts/sync-graphify.js
+            scripts/run_graphify.py
           sparse-checkout-cone-mode: false
 
       - name: Setup Node.js 24
@@ -63,7 +65,7 @@ jobs:
           fi
           echo "[GRAPHIFY] stage=install status=OK code=READY"
 
-      - name: Run Sanitized Graphify CLI Sync
+      - name: Run Auto Graphify Sync (Sanitized)
         env:
           EVENT_NAME: ${{ github.event_name }}
           CURRENT_REPO_NAME: ${{ github.event.repository.name }}
@@ -72,8 +74,6 @@ jobs:
           GH_OWNER: ${{ secrets.GH_OWNER || 'adicore' }}
           SYNC_PAT: ${{ secrets.SYNC_PAT }}
           GITHUB_TOKEN: ${{ github.token }}
-          GRAPHIFY_EXPORT_CMD: ${{ secrets.GRAPHIFY_EXPORT_CMD }}
-          GRAPHIFY_API_TOKEN: ${{ secrets.GRAPHIFY_API_TOKEN }}
           GRAPHIFY_TARGET_DIR: 'graphify-out'
         run: node scripts/sync-graphify.js
 

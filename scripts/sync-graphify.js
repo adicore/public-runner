@@ -1,11 +1,15 @@
 // public-runner/scripts/sync-graphify.js
-// Menjalankan Graphify CLI (graphifyy) secara terisolasi di runner GitHub
-// dan menyimpan output graphify-out/ ke masing-masing repo tanpa mencetak
-// nama file, diff, struktur kode, atau kredensial di log publik GitHub Actions.
+// Menjalankan run_graphify.py (graphifyy lokal tanpa secret LLM/CLI manual)
+// secara terisolasi di runner GitHub dan menyimpan output graphify-out/
+// ke masing-masing repo tanpa membocorkan log sensitif di repo publik.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const RUN_GRAPHIFY_SCRIPT = path.join(SCRIPT_DIR, 'run_graphify.py');
 
 const ALLOWED_REPOS = ['dashboard-pusat', 'dashboard_travego', 'public-runner'];
 const ALLOWED_REPO_SET = new Set(ALLOWED_REPOS);
@@ -28,8 +32,10 @@ const FORBIDDEN_TARGET_DIRS = new Set([
 const MAX_FILES = 500;
 const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
-const CMD_TIMEOUT_MS = 300_000;
+const CLI_TIMEOUT_MS = 300_000;
 const GIT_TIMEOUT_MS = 60_000;
+
+const SAFE_CLI_SUMMARY_RE = /^\[GRAPHIFY-CLI\] (?:[a-z_]+=[A-Za-z0-9.,:_-]+ ?)+$/;
 
 const FORBIDDEN_FILENAME_PATTERNS = [
   /^\.env(\..+)?$/i,
@@ -65,6 +71,16 @@ function logEvent(slotLabel, stage, status, code) {
   const parts = ['[GRAPHIFY]', `slot=${slotLabel}`, `stage=${stage}`, `status=${status}`];
   if (code) parts.push(`code=${code}`);
   process.stdout.write(parts.join(' ') + '\n');
+}
+
+function logSanitizedCliSummary(rawStdout) {
+  if (!rawStdout) return;
+  const lines = String(rawStdout).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return;
+  const last = lines[lines.length - 1];
+  if (last.length <= 200 && SAFE_CLI_SUMMARY_RE.test(last)) {
+    process.stdout.write(last + '\n');
+  }
 }
 
 function failGlobal(code) {
@@ -116,63 +132,60 @@ function resolveTargets() {
   return [requested];
 }
 
-function ensureSafeOutDir(repoDir, targetDir) {
+function ensureSafeOutDirParent(repoDir, targetDir) {
   const repoReal = fs.realpathSync(repoDir);
   const outPath = path.resolve(repoReal, targetDir);
   if (!outPath.startsWith(repoReal + path.sep)) {
     throw new SafeSyncError('OUTPUT_PATH_TRAVERSAL');
   }
-  if (fs.existsSync(outPath)) {
-    if (fs.lstatSync(outPath).isSymbolicLink()) {
-      throw new SafeSyncError('OUTPUT_SYMLINK_BLOCKED');
-    }
-    const existingReal = fs.realpathSync(outPath);
-    if (!existingReal.startsWith(repoReal + path.sep)) {
-      throw new SafeSyncError('OUTPUT_PATH_TRAVERSAL');
-    }
-  } else {
-    fs.mkdirSync(outPath, { recursive: true });
+  if (fs.existsSync(outPath) && fs.lstatSync(outPath).isSymbolicLink()) {
+    throw new SafeSyncError('OUTPUT_SYMLINK_BLOCKED');
   }
-  return outPath;
 }
 
-function runGraphifyCli(repoName, repoDir, outDir) {
-  const cmd = String(process.env.GRAPHIFY_EXPORT_CMD || '').trim();
-  if (!cmd) {
-    throw new SafeSyncError('MISSING_EXPORT_CMD');
-  }
-
-  // Minimal allowlisted env: SYNC_PAT dan GITHUB_TOKEN sengaja tidak diteruskan ke CLI
+function runAutoGraphify(repoDir, workRoot, targetDir) {
+  // Minimal allowlisted env: SYNC_PAT dan GITHUB_TOKEN sengaja tidak diteruskan
   const safeEnv = {
     PATH: process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-    HOME: process.env.HOME || '/tmp',
+    HOME: workRoot,
     USER: process.env.USER || 'runner',
     LANG: 'C.UTF-8',
     LC_ALL: 'C.UTF-8',
-    TMPDIR: process.env.RUNNER_TEMP || '/tmp',
+    TMPDIR: workRoot,
     PYTHONUTF8: '1',
     PYTHONDONTWRITEBYTECODE: '1',
-    GRAPHIFY_REPO_NAME: repoName,
     GRAPHIFY_REPO_DIR: repoDir,
-    GRAPHIFY_OUT_DIR: outDir,
-    GRAPHIFY_API_TOKEN: process.env.GRAPHIFY_API_TOKEN || '',
+    GRAPHIFY_WORK_DIR: workRoot,
+    GRAPHIFY_TARGET_DIR: targetDir,
   };
   if (process.env.LD_LIBRARY_PATH) {
     safeEnv.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH;
   }
 
   try {
-    execFileSync('bash', ['-euo', 'pipefail', '-c', cmd], {
+    const out = execFileSync('python', [RUN_GRAPHIFY_SCRIPT], {
       cwd: repoDir,
       env: safeEnv,
-      stdio: 'ignore',
-      timeout: CMD_TIMEOUT_MS,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+      timeout: CLI_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
     });
+    logSanitizedCliSummary(out);
   } catch (err) {
+    logSanitizedCliSummary(err && err.stdout ? String(err.stdout) : '');
     if (err && err.killed) {
       throw new SafeSyncError('CLI_TIMEOUT');
     }
-    throw new SafeSyncError('CLI_CMD_FAILED');
+    const statusMap = {
+      10: 'CLI_NOT_FOUND',
+      11: 'SCAN_PREP_FAILED',
+      12: 'UNSUPPORTED_CLI',
+      13: 'CLI_NO_OUTPUT',
+      14: 'CLI_TIMEOUT',
+    };
+    const code = (err && statusMap[err.status]) || 'CLI_RUN_FAILED';
+    throw new SafeSyncError(code);
   }
 }
 
@@ -180,7 +193,6 @@ function buildSecretNeedleList() {
   return [
     process.env.SYNC_PAT,
     process.env.GITHUB_TOKEN,
-    process.env.GRAPHIFY_API_TOKEN,
   ]
     .map((v) => String(v || '').trim())
     .filter((v) => v.length >= 8);
@@ -323,8 +335,8 @@ async function syncSingleRepo({ repoName, slotLabel, owner, targetDir, baseTemp 
     );
 
     stage = 'cli';
-    const outDir = ensureSafeOutDir(repoDir, targetDir);
-    runGraphifyCli(repoName, repoDir, outDir);
+    ensureSafeOutDirParent(repoDir, targetDir);
+    runAutoGraphify(repoDir, workRoot, targetDir);
 
     stage = 'scan';
     validateOutputDir(repoDir, targetDir);
@@ -397,8 +409,8 @@ async function main() {
     owner = validateOwner(process.env.GH_OWNER);
     targetDir = validateTargetDir(process.env.GRAPHIFY_TARGET_DIR);
     targets = resolveTargets();
-    if (!String(process.env.GRAPHIFY_EXPORT_CMD || '').trim()) {
-      throw new SafeSyncError('MISSING_EXPORT_CMD');
+    if (!fs.existsSync(RUN_GRAPHIFY_SCRIPT)) {
+      throw new SafeSyncError('MISSING_RUNNER_SCRIPT');
     }
   } catch (err) {
     failGlobal(err instanceof SafeSyncError ? err.code : 'INIT_ERROR');

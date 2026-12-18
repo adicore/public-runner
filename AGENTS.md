@@ -1,14 +1,16 @@
-# AGENTS.md — public-runner (GitHub Actions Hub)
+# AGENTS.md - public-runner (GitHub Actions Hub)
 
 ## Peran repo
-Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, dan operasi massal seluruh klien/proyek Cloudflare.
+Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, dan sinkronisasi Graphify untuk seluruh klien/proyek Cloudflare.
 
 ## Alur utama
-- `sync-travego-assets.yml` menyinkronkan `dashboard_travego/assets` → `dashboard-assets`.
+- `sync-travego-assets.yml` menyinkronkan `dashboard_travego/assets` -> `dashboard-assets`.
 - `deploy-travego.yml` / `obfuscate-deploy.yml` mendeploy proyek klien.
 - `deploy-pusat.yml` mendeploy panel pusat.
 - Workflow `mass-*` menjalankan operasi massal ke klien.
 - `nuke-client.yml` bersifat destruktif.
+- `sync-graphify.yml` menjalankan `scripts/sync-graphify.js` -> `scripts/run_graphify.py` untuk membangun/memperbarui `graphify-out/` di repo target (`dashboard-pusat`, `dashboard_travego`, `public-runner`) secara lokal tanpa LLM dan mem-push hasilnya.
+- `trigger-graphify.yml` berada di repo `dashboard_travego` dan `dashboard-pusat` untuk memicu `repository_dispatch` (`event_type: sync-graphify`) ke `public-runner`.
 
 ## Aturan untuk agen
 - Baca dan pahami workflow sebelum mengedit file di `.github/workflows/` atau `scripts/`.
@@ -19,11 +21,11 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, dan operasi mass
 - Jika tugas hanya migrasi UI di `dashboard_travego/assets`, jangan sentuh `public-runner` kecuali memang perlu menyesuaikan workflow sync/deploy.
 
 ## Dokumen standar wajib
-- `design.md` — standar UI/antislop. Wajib untuk tugas yang menyentuh tampilan.
-- `security.md` — standar keamanan. Wajib untuk semua tugas backend, auth, API, input, workflow, dan fitur baru.
-- `engineering.md` — standar rekayasa & kualitas. Wajib untuk semua perubahan kode.
+- `design.md` - standar UI/antislop. Wajib untuk tugas yang menyentuh tampilan.
+- `security.md` - standar keamanan. Wajib untuk semua tugas backend, auth, API, input, workflow, dan fitur baru.
+- `engineering.md` - standar rekayasa & kualitas. Wajib untuk semua perubahan kode.
 
-## Pemetaan tugas → dokumen
+## Pemetaan tugas -> dokumen
 - Migrasi/tweak UI: baca `design.md`.
 - Fitur baru: baca `design.md`, `security.md`, `engineering.md`.
 - Perbaikan celah keamanan: baca `security.md`, `engineering.md`; baca `design.md` jika menyentuh UI.
@@ -37,9 +39,21 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, dan operasi mass
 - Sebelum implementasi fitur baru atau perbaikan keamanan yang berisiko: tulis rencana singkat (risiko, file terdampak, cara uji, rollback), lalu implementasikan jika sudah jelas; jika ambigu, tanyakan dulu.
 - Setelah selesai: laporkan file diubah, risiko, cara uji, dan konfirmasi checklist `security.md` + `engineering.md`.
 
+## Pipeline Graphify lokal (script & workflow)
+- File yang terkait pipeline Graphify: `scripts/run_graphify.py`, `scripts/sync-graphify.js`, `.github/workflows/sync-graphify.yml`.
+- Jangan melemahkan atau menghapus:
+  * sanitasi stdout/stderr CLI (`emit_summary`, `logSanitizedCliSummary`),
+  * pemeriksaan secret leak (`SECRET_VALUE_PATTERNS`, `TOKEN_LEAK_BLOCKED`, `SYNC_PAT`/`GITHUB_TOKEN` tidak diteruskan ke CLI),
+  * validasi path/symlink (`OUTPUT_PATH_TRAVERSAL`, `SYMLINK_BLOCKED`, `FORBIDDEN_TARGET_DIRS`),
+  * allowlist repo (`ALLOWED_REPOS`) dan target dir (`graphify-out`).
+- Jangan mengubah trigger/permission `sync-graphify.yml` tanpa instruksi eksplisit.
+- Pastikan workflow deploy/sync lain (`deploy-*.yml`, `sync-travego-assets.yml`, `obfuscate-deploy.yml`, dll.) memiliki `paths-ignore: graphify-out/**` agar commit graph tidak memicu deploy ulang.
+- `[skip ci]` pada pesan commit Graphify TIDAK menghentikan workflow GitHub Actions lain; `paths-ignore` di masing-masing workflow tetap wajib.
+- Jangan mengedit manual file di `graphify-out/**` dan jangan commit `graphify-out/cache/`.
+
 ## graphify (Graphify Cloud MCP)
 - Proyek ini terhubung ke Graphify Cloud melalui MCP server `graphify`.
-- Untuk pertanyaan struktural — hubungan antar workflow, workflow mana yang memanggil script tertentu, alur deploy/sync/backup/audit/massal, input/output script, atau dampak perubahan workflow — PRIORITASKAN penggunaan tool MCP `graphify` sebelum `grep` atau membaca banyak file `.yml`/`.js` mentah.
+- Untuk pertanyaan struktural - hubungan antar workflow, workflow mana yang memanggil script tertentu, alur deploy/sync/backup/audit/massal, input/output script, atau dampak perubahan workflow - PRIORITASKAN penggunaan tool MCP `graphify` sebelum `grep` atau membaca banyak file `.yml`/`.js` mentah.
 - Scope repo: HANYA `public-runner` (`.github/workflows/**` dan `scripts/**`). Jangan mencampur hasil graph dari `dashboard_travego` atau `dashboard-pusat`.
 - Graph Graphify Cloud mengikuti branch default (`main`) yang sudah di-push. Untuk perubahan lokal yang belum di-commit/push, baca file lokal secara langsung.
 - Temuan dari graph BUKAN izin untuk menjalankan atau mengubah workflow. Workflow berikut tetap berisiko tinggi/destruktif dan wajib instruksi eksplisit pengguna sebelum diedit atau dijalankan:

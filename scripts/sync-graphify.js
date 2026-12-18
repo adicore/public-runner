@@ -34,6 +34,7 @@ const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
 const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
 const CLI_TIMEOUT_MS = 300_000;
 const GIT_TIMEOUT_MS = 60_000;
+const DISPATCH_TIMEOUT_MS = 15_000;
 
 const SAFE_CLI_SUMMARY_RE = /^\[GRAPHIFY-CLI\] (?:[a-z_]+=[A-Za-z0-9.,:_-]+ ?)+$/;
 
@@ -316,7 +317,56 @@ function getRepoToken(repoName) {
   return syncPat;
 }
 
-async function syncSingleRepo({ repoName, slotLabel, owner, targetDir, baseTemp }) {
+function validateRunnerRepo(rawRepo) {
+  const repo = String(rawRepo || 'public-runner').trim();
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(repo)) {
+    return null;
+  }
+  return repo;
+}
+
+async function dispatchGdriveSync({ owner, runnerRepo, repoName, slotLabel }) {
+  const syncPat = String(process.env.SYNC_PAT || '').trim();
+  if (!syncPat) {
+    logEvent(slotLabel, 'gdrive', 'WARN', 'MISSING_SYNC_PAT');
+    return;
+  }
+  if (!runnerRepo) {
+    logEvent(slotLabel, 'gdrive', 'WARN', 'INVALID_RUNNER_REPO');
+    return;
+  }
+
+  const url = `https://api.github.com/repos/${owner}/${runnerRepo}/dispatches`;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Accept': 'application/vnd.github+json',
+        'Authorization': `Bearer ${syncPat}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Content-Type': 'application/json',
+        'User-Agent': 'public-runner-graphify-sync',
+      },
+      body: JSON.stringify({
+        event_type: 'sync-repo-to-gdrive',
+        client_payload: { repo_name: repoName },
+      }),
+      signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
+    });
+
+    if (!res.ok) {
+      logEvent(slotLabel, 'gdrive', 'WARN', `DISPATCH_HTTP_${res.status}`);
+      return;
+    }
+
+    logEvent(slotLabel, 'gdrive', 'OK', 'DISPATCHED');
+  } catch (err) {
+    const code = err && err.name === 'TimeoutError' ? 'DISPATCH_TIMEOUT' : 'DISPATCH_FAILED';
+    logEvent(slotLabel, 'gdrive', 'WARN', code);
+  }
+}
+
+async function syncSingleRepo({ repoName, slotLabel, owner, runnerRepo, targetDir, baseTemp }) {
   const workRoot = fs.mkdtempSync(path.join(baseTemp, 'r-'));
   const repoDir = path.join(workRoot, 'repo');
 
@@ -389,6 +439,8 @@ async function syncSingleRepo({ repoName, slotLabel, owner, targetDir, baseTemp 
       throw new SafeSyncError('GIT_PUSH_FAILED');
     }
 
+    await dispatchGdriveSync({ owner, runnerRepo, repoName, slotLabel });
+
     logEvent(slotLabel, 'done', 'OK', 'UPDATED');
     return true;
   } catch (err) {
@@ -404,9 +456,11 @@ async function main() {
   let owner;
   let targetDir;
   let targets;
+  let runnerRepo;
 
   try {
     owner = validateOwner(process.env.GH_OWNER);
+    runnerRepo = validateRunnerRepo(process.env.CURRENT_REPO_NAME);
     targetDir = validateTargetDir(process.env.GRAPHIFY_TARGET_DIR);
     targets = resolveTargets();
     if (!fs.existsSync(RUN_GRAPHIFY_SCRIPT)) {
@@ -428,6 +482,7 @@ async function main() {
         repoName: targets[i],
         slotLabel: `${i + 1}/${targets.length}`,
         owner,
+        runnerRepo,
         targetDir,
         baseTemp,
       });

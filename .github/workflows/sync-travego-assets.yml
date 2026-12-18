@@ -26,6 +26,11 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.x'
+
       - name: Sync & Push Aset Statis ke Repo Publik (jsDelivr / Cloudflare Pages)
         env:
           GH_PAT: ${{ secrets.SYNC_PAT }}
@@ -42,6 +47,12 @@ jobs:
           # Buat kembali folder assets dan salin seluruh subfolder (termasuk js/modules/)
           mkdir -p temp-assets/assets
           cp -r assets/* temp-assets/assets/
+
+          # Minifikasi CSS di repo publik (sumber assets/ tetap terbaca)
+          find temp-assets/assets -type f -name "*.css" -print0 | while IFS= read -r -d '' file; do
+            echo "Minifying $file"
+            npx --yes clean-css-cli@5.6.3 -O1 -o "$file" "$file"
+          done
 
           cd temp-assets
           git config user.name "github-actions[bot]"

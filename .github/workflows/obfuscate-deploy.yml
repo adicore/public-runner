@@ -52,6 +52,13 @@ jobs:
           # 4. Salin seluruh file CSS ke dist/assets/css
           cp -r assets/css/* dist/assets/css/
 
+      - name: Minify CSS (dist/assets/css)
+        run: |
+          find dist/assets/css -type f -name "*.css" -print0 | while IFS= read -r -d '' file; do
+            echo "Minifying $file"
+            npx --yes clean-css-cli@5.6.3 -O1 -o "$file" "$file"
+          done
+
       - name: Deploy to Cloudflare Pages via Wrangler
         run: npx --yes wrangler@3.114.1 pages deploy dist --project-name=static-files-cms
         env:

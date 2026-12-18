@@ -1,0 +1,62 @@
+{
+  "package.json": {
+    "mtime": 1797627947.1657972,
+    "seen": 1797627948.0568137,
+    "ast_hash": "2a3e59536df709535949ee2ac0571fac",
+    "semantic_hash": ""
+  },
+  "scripts/audit-usage.js": {
+    "mtime": 1797627947.166086,
+    "seen": 1797627948.05682,
+    "ast_hash": "d2f80982f4adb5b54869e5417d1b2c7a",
+    "semantic_hash": ""
+  },
+  "scripts/backup-repos.js": {
+    "mtime": 1797627947.1661868,
+    "seen": 1797627948.056823,
+    "ast_hash": "eddd29543ac67233e85c7cde15334e44",
+    "semantic_hash": ""
+  },
+  "scripts/run_graphify.py": {
+    "mtime": 1797627947.1662912,
+    "seen": 1797627948.0568247,
+    "ast_hash": "e3bdea0659f979bbd31f1d353bdacf86",
+    "semantic_hash": ""
+  },
+  "scripts/sync-cloudflare-to-gdrive.js": {
+    "mtime": 1797627947.166388,
+    "seen": 1797627948.0568259,
+    "ast_hash": "d877e9ceec089b43aac4f9d390fdd408",
+    "semantic_hash": ""
+  },
+  "scripts/sync-graphify.js": {
+    "mtime": 1797627947.166479,
+    "seen": 1797627948.0568268,
+    "ast_hash": "d4f24f15eb1ca804e0cff2dcb4f6ec87",
+    "semantic_hash": ""
+  },
+  "AGENTS.md": {
+    "mtime": 1797627947.1655083,
+    "seen": 1797627948.0568285,
+    "ast_hash": "c1c3cc61e9b046776740ce1cd9ea4b4c",
+    "semantic_hash": ""
+  },
+  "engineering.md": {
+    "mtime": 1797627947.1656005,
+    "seen": 1797627948.0568292,
+    "ast_hash": "095a06e4db091432b5e9065246640bf5",
+    "semantic_hash": ""
+  },
+  "index.html": {
+    "mtime": 1797627947.1656826,
+    "seen": 1797627948.0568304,
+    "ast_hash": "b10a8db164e0754105b7a99be72e3fe5",
+    "semantic_hash": ""
+  },
+  "security.md": {
+    "mtime": 1797627947.1658814,
+    "seen": 1797627948.0568316,
+    "ast_hash": "cb00f40f5c4b1a009970309a3a04a209",
+    "semantic_hash": ""
+  }
+}

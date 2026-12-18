@@ -1,0 +1,435 @@
+// public-runner/scripts/sync-graphify.js
+// Menjalankan Graphify CLI (graphifyy) secara terisolasi di runner GitHub
+// dan menyimpan output graphify-out/ ke masing-masing repo tanpa mencetak
+// nama file, diff, struktur kode, atau kredensial di log publik GitHub Actions.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const ALLOWED_REPOS = ['dashboard-pusat', 'dashboard_travego', 'public-runner'];
+const ALLOWED_REPO_SET = new Set(ALLOWED_REPOS);
+const FORBIDDEN_TARGET_DIRS = new Set([
+  '.git',
+  '.github',
+  'src',
+  'worker',
+  'assets',
+  'public',
+  'templates',
+  'dist',
+  'scripts',
+  'migrations',
+  'node_modules',
+  'admin',
+  'docs',
+]);
+
+const MAX_FILES = 500;
+const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
+const CMD_TIMEOUT_MS = 300_000;
+const GIT_TIMEOUT_MS = 60_000;
+
+const FORBIDDEN_FILENAME_PATTERNS = [
+  /^\.env(\..+)?$/i,
+  /^\.dev\.vars(\..+)?$/i,
+  /^clients\.json$/i,
+  /^\.git$/i,
+  /^\.gitconfig$/i,
+  /^\.npmrc$/i,
+  /^id_rsa/i,
+  /\.(pem|key|p12|pfx)$/i,
+];
+
+const SECRET_VALUE_PATTERNS = [
+  /\bghp_[A-Za-z0-9]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+  /\bgho_[A-Za-z0-9]{20,}\b/,
+  /\bghs_[A-Za-z0-9]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\bsk-[A-Za-z0-9_-]{24,}\b/,
+  /\bBearer\s+[A-Za-z0-9\-._~+/]{20,}/,
+];
+
+class SafeSyncError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
+function logEvent(slotLabel, stage, status, code) {
+  const parts = ['[GRAPHIFY]', `slot=${slotLabel}`, `stage=${stage}`, `status=${status}`];
+  if (code) parts.push(`code=${code}`);
+  process.stdout.write(parts.join(' ') + '\n');
+}
+
+function failGlobal(code) {
+  process.stdout.write(`[GRAPHIFY] stage=init status=FAIL code=${code}\n`);
+  process.exit(1);
+}
+
+function validateOwner(rawOwner) {
+  const owner = String(rawOwner || 'adicore').trim();
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(owner)) {
+    throw new SafeSyncError('INVALID_OWNER');
+  }
+  return owner;
+}
+
+function validateTargetDir(rawDir) {
+  const dir = String(rawDir || 'graphify-out').trim();
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(dir)) {
+    throw new SafeSyncError('INVALID_TARGET_DIR');
+  }
+  if (FORBIDDEN_TARGET_DIRS.has(dir.toLowerCase())) {
+    throw new SafeSyncError('FORBIDDEN_TARGET_DIR');
+  }
+  return dir;
+}
+
+function resolveTargets() {
+  const eventName = String(process.env.EVENT_NAME || '').trim();
+  let requested = '';
+
+  if (eventName === 'repository_dispatch') {
+    requested = String(process.env.PAYLOAD_REPO_NAME || '').trim();
+  } else if (eventName === 'workflow_dispatch') {
+    requested = String(process.env.INPUT_REPO_NAME || '').trim();
+  } else if (eventName === 'push') {
+    requested = String(process.env.CURRENT_REPO_NAME || '').trim();
+  } else {
+    throw new SafeSyncError('UNSUPPORTED_EVENT');
+  }
+
+  if (requested === 'all' && eventName === 'workflow_dispatch') {
+    return [...ALLOWED_REPOS];
+  }
+
+  if (!ALLOWED_REPO_SET.has(requested)) {
+    throw new SafeSyncError('INVALID_TARGET_REPO');
+  }
+
+  return [requested];
+}
+
+function ensureSafeOutDir(repoDir, targetDir) {
+  const repoReal = fs.realpathSync(repoDir);
+  const outPath = path.resolve(repoReal, targetDir);
+  if (!outPath.startsWith(repoReal + path.sep)) {
+    throw new SafeSyncError('OUTPUT_PATH_TRAVERSAL');
+  }
+  if (fs.existsSync(outPath)) {
+    if (fs.lstatSync(outPath).isSymbolicLink()) {
+      throw new SafeSyncError('OUTPUT_SYMLINK_BLOCKED');
+    }
+    const existingReal = fs.realpathSync(outPath);
+    if (!existingReal.startsWith(repoReal + path.sep)) {
+      throw new SafeSyncError('OUTPUT_PATH_TRAVERSAL');
+    }
+  } else {
+    fs.mkdirSync(outPath, { recursive: true });
+  }
+  return outPath;
+}
+
+function runGraphifyCli(repoName, repoDir, outDir) {
+  const cmd = String(process.env.GRAPHIFY_EXPORT_CMD || '').trim();
+  if (!cmd) {
+    throw new SafeSyncError('MISSING_EXPORT_CMD');
+  }
+
+  // Minimal allowlisted env: SYNC_PAT dan GITHUB_TOKEN sengaja tidak diteruskan ke CLI
+  const safeEnv = {
+    PATH: process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    HOME: process.env.HOME || '/tmp',
+    USER: process.env.USER || 'runner',
+    LANG: 'C.UTF-8',
+    LC_ALL: 'C.UTF-8',
+    TMPDIR: process.env.RUNNER_TEMP || '/tmp',
+    PYTHONUTF8: '1',
+    PYTHONDONTWRITEBYTECODE: '1',
+    GRAPHIFY_REPO_NAME: repoName,
+    GRAPHIFY_REPO_DIR: repoDir,
+    GRAPHIFY_OUT_DIR: outDir,
+    GRAPHIFY_API_TOKEN: process.env.GRAPHIFY_API_TOKEN || '',
+  };
+  if (process.env.LD_LIBRARY_PATH) {
+    safeEnv.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH;
+  }
+
+  try {
+    execFileSync('bash', ['-euo', 'pipefail', '-c', cmd], {
+      cwd: repoDir,
+      env: safeEnv,
+      stdio: 'ignore',
+      timeout: CMD_TIMEOUT_MS,
+    });
+  } catch (err) {
+    if (err && err.killed) {
+      throw new SafeSyncError('CLI_TIMEOUT');
+    }
+    throw new SafeSyncError('CLI_CMD_FAILED');
+  }
+}
+
+function buildSecretNeedleList() {
+  return [
+    process.env.SYNC_PAT,
+    process.env.GITHUB_TOKEN,
+    process.env.GRAPHIFY_API_TOKEN,
+  ]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v.length >= 8);
+}
+
+function validateOutputDir(repoDir, targetDir) {
+  const repoReal = fs.realpathSync(repoDir);
+  const outPath = path.resolve(repoReal, targetDir);
+  if (!outPath.startsWith(repoReal + path.sep)) {
+    throw new SafeSyncError('OUTPUT_PATH_TRAVERSAL');
+  }
+  if (!fs.existsSync(outPath)) {
+    throw new SafeSyncError('EMPTY_OUTPUT_DIR');
+  }
+  if (fs.lstatSync(outPath).isSymbolicLink()) {
+    throw new SafeSyncError('OUTPUT_SYMLINK_BLOCKED');
+  }
+  const rootReal = fs.realpathSync(outPath);
+  if (!rootReal.startsWith(repoReal + path.sep)) {
+    throw new SafeSyncError('OUTPUT_PATH_TRAVERSAL');
+  }
+
+  const secretNeedles = buildSecretNeedleList();
+  let fileCount = 0;
+  let totalBytes = 0;
+
+  function walk(currentDir) {
+    const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const name = entry.name;
+      if (FORBIDDEN_FILENAME_PATTERNS.some((re) => re.test(name))) {
+        throw new SafeSyncError('FORBIDDEN_OUTPUT_FILE');
+      }
+      const fullPath = path.join(currentDir, name);
+      const lst = fs.lstatSync(fullPath);
+      if (lst.isSymbolicLink()) {
+        throw new SafeSyncError('SYMLINK_BLOCKED');
+      }
+      const real = fs.realpathSync(fullPath);
+      if (!real.startsWith(rootReal + path.sep)) {
+        throw new SafeSyncError('OUTPUT_PATH_TRAVERSAL');
+      }
+      if (lst.isDirectory()) {
+        walk(fullPath);
+        continue;
+      }
+      if (!lst.isFile()) {
+        throw new SafeSyncError('UNSUPPORTED_FILE_TYPE');
+      }
+      fileCount += 1;
+      if (fileCount > MAX_FILES) {
+        throw new SafeSyncError('OUTPUT_TOO_MANY_FILES');
+      }
+      totalBytes += lst.size;
+      if (totalBytes > MAX_TOTAL_BYTES) {
+        throw new SafeSyncError('OUTPUT_SIZE_LIMIT');
+      }
+      if (lst.size <= MAX_SCAN_FILE_BYTES) {
+        const buf = fs.readFileSync(fullPath);
+        if (!buf.includes(0)) {
+          const text = buf.toString('utf8');
+          for (const pat of SECRET_VALUE_PATTERNS) {
+            if (pat.test(text)) {
+              throw new SafeSyncError('SECRET_PATTERN_BLOCKED');
+            }
+          }
+          for (const needle of secretNeedles) {
+            if (text.includes(needle)) {
+              throw new SafeSyncError('TOKEN_LEAK_BLOCKED');
+            }
+          }
+        }
+      }
+    }
+  }
+
+  walk(rootReal);
+  if (fileCount === 0) {
+    throw new SafeSyncError('EMPTY_OUTPUT_DIR');
+  }
+}
+
+function makeGitEnv(token) {
+  const basic = Buffer.from(`x-access-token:${token}`, 'utf8').toString('base64');
+  return {
+    PATH: process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    HOME: process.env.HOME || '/tmp',
+    LANG: 'C.UTF-8',
+    LC_ALL: 'C.UTF-8',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+  };
+}
+
+function runGit(args, cwd, gitEnv, errorCode) {
+  try {
+    return execFileSync('git', args, {
+      cwd,
+      env: gitEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: 10 * 1024 * 1024,
+    });
+  } catch {
+    throw new SafeSyncError(errorCode);
+  }
+}
+
+function getRepoToken(repoName) {
+  if (repoName === 'public-runner') {
+    const ghToken = String(process.env.GITHUB_TOKEN || '').trim();
+    if (!ghToken) throw new SafeSyncError('MISSING_GITHUB_TOKEN');
+    return ghToken;
+  }
+  const syncPat = String(process.env.SYNC_PAT || '').trim();
+  if (!syncPat) throw new SafeSyncError('MISSING_SYNC_PAT');
+  return syncPat;
+}
+
+async function syncSingleRepo({ repoName, slotLabel, owner, targetDir, baseTemp }) {
+  const workRoot = fs.mkdtempSync(path.join(baseTemp, 'r-'));
+  const repoDir = path.join(workRoot, 'repo');
+
+  let stage = 'auth';
+  try {
+    const token = getRepoToken(repoName);
+    const gitEnv = makeGitEnv(token);
+    const remoteUrl = `https://github.com/${owner}/${repoName}.git`;
+
+    stage = 'clone';
+    runGit(
+      ['clone', '--quiet', '--depth=1', '--single-branch', '--branch', 'main', remoteUrl, 'repo'],
+      workRoot,
+      gitEnv,
+      'GIT_CLONE_FAILED'
+    );
+
+    stage = 'cli';
+    const outDir = ensureSafeOutDir(repoDir, targetDir);
+    runGraphifyCli(repoName, repoDir, outDir);
+
+    stage = 'scan';
+    validateOutputDir(repoDir, targetDir);
+
+    stage = 'commit';
+    runGit(['config', '--local', 'user.name', 'github-actions[bot]'], repoDir, gitEnv, 'GIT_CONFIG_FAILED');
+    runGit(
+      ['config', '--local', 'user.email', 'github-actions[bot]@users.noreply.github.com'],
+      repoDir,
+      gitEnv,
+      'GIT_CONFIG_FAILED'
+    );
+    runGit(['add', '-A', '--', targetDir], repoDir, gitEnv, 'GIT_ADD_FAILED');
+
+    const statusOut = runGit(['status', '--porcelain', '--', targetDir], repoDir, gitEnv, 'GIT_STATUS_FAILED');
+    if (!statusOut.trim()) {
+      logEvent(slotLabel, 'done', 'OK', 'NO_CHANGES');
+      return true;
+    }
+
+    runGit(
+      ['commit', '--quiet', '-m', 'chore(graphify): sync graph output [skip ci]'],
+      repoDir,
+      gitEnv,
+      'GIT_COMMIT_FAILED'
+    );
+
+    stage = 'push';
+    let pushed = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        runGit(['push', '--quiet', 'origin', 'HEAD:main'], repoDir, gitEnv, 'GIT_PUSH_FAILED');
+        pushed = true;
+        break;
+      } catch {
+        if (attempt === 1) break;
+        runGit(['fetch', '--quiet', '--depth=1', 'origin', 'main'], repoDir, gitEnv, 'GIT_FETCH_FAILED');
+        try {
+          runGit(['rebase', '--quiet', 'origin/main'], repoDir, gitEnv, 'GIT_REBASE_FAILED');
+        } catch {
+          try {
+            runGit(['rebase', '--abort'], repoDir, gitEnv, 'GIT_REBASE_ABORT_FAILED');
+          } catch {}
+          throw new SafeSyncError('GIT_PUSH_CONFLICT');
+        }
+      }
+    }
+
+    if (!pushed) {
+      throw new SafeSyncError('GIT_PUSH_FAILED');
+    }
+
+    logEvent(slotLabel, 'done', 'OK', 'UPDATED');
+    return true;
+  } catch (err) {
+    const code = err instanceof SafeSyncError ? err.code : 'UNEXPECTED_ERROR';
+    logEvent(slotLabel, stage, 'FAIL', code);
+    return false;
+  } finally {
+    fs.rmSync(workRoot, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  let owner;
+  let targetDir;
+  let targets;
+
+  try {
+    owner = validateOwner(process.env.GH_OWNER);
+    targetDir = validateTargetDir(process.env.GRAPHIFY_TARGET_DIR);
+    targets = resolveTargets();
+    if (!String(process.env.GRAPHIFY_EXPORT_CMD || '').trim()) {
+      throw new SafeSyncError('MISSING_EXPORT_CMD');
+    }
+  } catch (err) {
+    failGlobal(err instanceof SafeSyncError ? err.code : 'INIT_ERROR');
+  }
+
+  const runnerTemp = process.env.RUNNER_TEMP || '/tmp';
+  const baseTemp = path.join(runnerTemp, 'graphify-work');
+  fs.rmSync(baseTemp, { recursive: true, force: true });
+  fs.mkdirSync(baseTemp, { recursive: true, mode: 0o700 });
+
+  let allOk = true;
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      const ok = await syncSingleRepo({
+        repoName: targets[i],
+        slotLabel: `${i + 1}/${targets.length}`,
+        owner,
+        targetDir,
+        baseTemp,
+      });
+      if (!ok) allOk = false;
+    }
+  } finally {
+    fs.rmSync(baseTemp, { recursive: true, force: true });
+  }
+
+  if (!allOk) {
+    process.exit(1);
+  }
+}
+
+main().catch(() => {
+  failGlobal('FATAL_ERROR');
+});

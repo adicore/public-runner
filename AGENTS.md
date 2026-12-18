@@ -49,3 +49,11 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, dan operasi mass
   * `backup-repos-to-github.yml`, `sync-*.yml`, `drift-check.yml`, `onboarding-deploy.yml`
 - Jangan pernah menyalin secret, token, credential, atau isi GitHub Secrets ke jawaban/laporan.
 - Tetap patuhi aturan proyek: jangan mengedit `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, `dashboard-pusat/src/client-worker-bundled.js`, atau melemahkan langkah audit/verifikasi tanpa izin.
+
+## Graphify local output
+- Snapshot graph kode tersedia di `graphify-out/GRAPH_REPORT.md` dan `graphify-out/graph.json` (diperbarui otomatis via GitHub Actions).
+- Untuk pertanyaan arsitektur, alur data, atau relasi fungsi:
+  1. Jika tool MCP `graphify` terhubung, prioritaskan query via MCP (data live dari Graphify Cloud).
+  2. Jika MCP tidak tersedia, baca `graphify-out/GRAPH_REPORT.md` atau gunakan pencarian terbatas di `graphify-out/graph.json` sebelum melakukan `grep`/membaca banyak file mentah.
+- Jangan mengedit file di dalam `graphify-out/**` secara manual.
+- Jangan commit `graphify-out/cache/` jika ada.

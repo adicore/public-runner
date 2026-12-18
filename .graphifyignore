@@ -1,0 +1,14 @@
+node_modules/
+dist/
+archive/
+.wrangler/
+
+*.log
+*.tmp
+*.zip
+*.tar.gz
+*.rar
+
+# Output/laporan besar jika ada
+reports/
+coverage/

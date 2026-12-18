@@ -36,3 +36,16 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, dan operasi mass
 - Jangan menyalin secret ke laporan/jawaban.
 - Sebelum implementasi fitur baru atau perbaikan keamanan yang berisiko: tulis rencana singkat (risiko, file terdampak, cara uji, rollback), lalu implementasikan jika sudah jelas; jika ambigu, tanyakan dulu.
 - Setelah selesai: laporkan file diubah, risiko, cara uji, dan konfirmasi checklist `security.md` + `engineering.md`.
+
+## graphify (Graphify Cloud MCP)
+- Proyek ini terhubung ke Graphify Cloud melalui MCP server `graphify`.
+- Untuk pertanyaan struktural — hubungan antar workflow, workflow mana yang memanggil script tertentu, alur deploy/sync/backup/audit/massal, input/output script, atau dampak perubahan workflow — PRIORITASKAN penggunaan tool MCP `graphify` sebelum `grep` atau membaca banyak file `.yml`/`.js` mentah.
+- Scope repo: HANYA `public-runner` (`.github/workflows/**` dan `scripts/**`). Jangan mencampur hasil graph dari `dashboard_travego` atau `dashboard-pusat`.
+- Graph Graphify Cloud mengikuti branch default (`main`) yang sudah di-push. Untuk perubahan lokal yang belum di-commit/push, baca file lokal secara langsung.
+- Temuan dari graph BUKAN izin untuk menjalankan atau mengubah workflow. Workflow berikut tetap berisiko tinggi/destruktif dan wajib instruksi eksplisit pengguna sebelum diedit atau dijalankan:
+  * `nuke-client.yml`
+  * `mass-push.yml`, `mass-purge-cache.yml`, `mass-token-scopes.yml`
+  * `deploy-travego.yml`, `deploy-pusat.yml`, `obfuscate-deploy.yml`
+  * `backup-repos-to-github.yml`, `sync-*.yml`, `drift-check.yml`, `onboarding-deploy.yml`
+- Jangan pernah menyalin secret, token, credential, atau isi GitHub Secrets ke jawaban/laporan.
+- Tetap patuhi aturan proyek: jangan mengedit `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, `dashboard-pusat/src/client-worker-bundled.js`, atau melemahkan langkah audit/verifikasi tanpa izin.

@@ -9,6 +9,7 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, 
 - `deploy-pusat.yml` mendeploy panel pusat.
 - Workflow `mass-*` menjalankan operasi massal ke klien.
 - `nuke-client.yml` bersifat destruktif.
+- `central-security-audit.yml` menjalankan Semgrep untuk `dashboard_travego` dan `dashboard-pusat`, lalu menyimpan `security-reports/` ke repo target memakai secret `SYNC_PAT` (lihat `CENTRAL_SECURITY_AUDIT.md`).
 - `sync-graphify.yml` menjalankan `scripts/sync-graphify.js` -> `scripts/run_graphify.py` untuk membangun/memperbarui `graphify-out/` di repo target (`dashboard-pusat`, `dashboard_travego`, `public-runner`) secara lokal tanpa LLM dan mem-push hasilnya.
 - `trigger-graphify.yml` berada di repo `dashboard_travego` dan `dashboard-pusat` untuk memicu `repository_dispatch` (`event_type: sync-graphify`) ke `public-runner`.
 
@@ -21,13 +22,13 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, 
 - Jika tugas hanya migrasi UI di `dashboard_travego/assets`, jangan sentuh `public-runner` kecuali memang perlu menyesuaikan workflow sync/deploy.
 
 ## Dokumen standar wajib
-- `design.md` - standar UI/antislop. Wajib untuk tugas yang menyentuh tampilan.
+- `design.md` - standar UI/antislop. Tidak ada di repo ini; tersedia di `dashboard_travego` dan `dashboard-pusat`. Wajib hanya untuk tugas yang menyentuh tampilan di repo tersebut.
 - `security.md` - standar keamanan. Wajib untuk semua tugas backend, auth, API, input, workflow, dan fitur baru.
 - `engineering.md` - standar rekayasa & kualitas. Wajib untuk semua perubahan kode.
 
 ## Pemetaan tugas -> dokumen
-- Migrasi/tweak UI: baca `design.md`.
-- Fitur baru: baca `design.md`, `security.md`, `engineering.md`.
+- Migrasi/tweak UI: baca `design.md` di repo yang bersangkutan (`dashboard_travego` atau `dashboard-pusat`).
+- Fitur baru: baca `security.md`, `engineering.md`, dan `design.md` (jika menyentuh UI).
 - Perbaikan celah keamanan: baca `security.md`, `engineering.md`; baca `design.md` jika menyentuh UI.
 - Bug fix: baca `engineering.md`; baca `security.md` jika terkait auth/input/data.
 - Workflow/deploy (`public-runner`): baca `security.md` dan `engineering.md` di `public-runner`.

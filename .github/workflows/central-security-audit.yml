@@ -65,6 +65,13 @@ jobs:
           path: target
           persist-credentials: false
 
+      - name: Read Target Commit SHA
+        id: targetsha
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          echo "sha=$(git -C target rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Setup Semgrep Venv
         if: steps.filter.outputs.run == 'true'
         run: |
@@ -77,6 +84,7 @@ jobs:
         if: steps.filter.outputs.run == 'true'
         env:
           TARGET_REPO: ${{ matrix.repo }}
+          TARGET_SHA: ${{ steps.targetsha.outputs.sha }}
         run: |
           set -euo pipefail
           cd target
@@ -126,7 +134,7 @@ jobs:
           errors = [r for r in results if str(r.get("extra", {}).get("severity", "")).upper() == "ERROR"]
           warnings = [r for r in results if str(r.get("extra", {}).get("severity", "")).upper() != "ERROR"]
 
-          sha_val = os.environ.get("GITHUB_SHA", "")
+          sha_val = os.environ.get("TARGET_SHA", "")
           ref_val = "main"
           run_id_val = os.environ.get("GITHUB_RUN_ID", "")
           run_attempt_val = os.environ.get("GITHUB_RUN_ATTEMPT", "")

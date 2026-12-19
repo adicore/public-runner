@@ -29,7 +29,6 @@ TOTAL_CLI_BUDGET_SEC = 240
 
 HARD_EXCLUDE_DIRS = {
     ".git",
-    ".github",
     "node_modules",
     "dist",
     "__pycache__",

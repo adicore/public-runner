@@ -8,9 +8,9 @@ on:
         required: false
         default: 'dashboard_travego,dashboard-pusat'
       persist_mode:
-        description: 'Mode simpan laporan: pr atau direct'
+        description: 'Mode simpan laporan: direct (commit ke main) atau pr'
         required: false
-        default: 'pr'
+        default: 'direct'
   schedule:
     - cron: '0 2 * * *'
 
@@ -247,7 +247,7 @@ jobs:
         if: always() && steps.filter.outputs.run == 'true'
         env:
           TARGET_REPO: ${{ matrix.repo }}
-          PERSIST_MODE: ${{ inputs.persist_mode }}
+          PERSIST_MODE: ${{ inputs.persist_mode || 'direct' }}
           AUDIT_TOKEN: ${{ secrets.SYNC_PAT }}
           GH_TOKEN: ${{ secrets.SYNC_PAT }}
         run: |

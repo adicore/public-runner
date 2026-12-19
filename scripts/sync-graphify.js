@@ -224,6 +224,9 @@ function validateOutputDir(repoDir, targetDir) {
     const entries = fs.readdirSync(currentDir, { withFileTypes: true });
     for (const entry of entries) {
       const name = entry.name;
+      if (currentDir === rootReal && name.toLowerCase() === 'cache') {
+        throw new SafeSyncError('FORBIDDEN_OUTPUT_CACHE_DIR');
+      }
       if (FORBIDDEN_FILENAME_PATTERNS.some((re) => re.test(name))) {
         throw new SafeSyncError('FORBIDDEN_OUTPUT_FILE');
       }
@@ -319,7 +322,7 @@ function getRepoToken(repoName) {
 
 function validateRunnerRepo(rawRepo) {
   const repo = String(rawRepo || 'public-runner').trim();
-  if (!/^[A-Za-z0-9._-]{1,100}$/.test(repo)) {
+  if (repo === '.' || repo === '..' || !/^[A-Za-z0-9._-]{1,100}$/.test(repo)) {
     return null;
   }
   return repo;
@@ -353,6 +356,10 @@ async function dispatchGdriveSync({ owner, runnerRepo, repoName, slotLabel }) {
       }),
       signal: AbortSignal.timeout(DISPATCH_TIMEOUT_MS),
     });
+
+    if (res.body) {
+      res.body.cancel().catch(() => {});
+    }
 
     if (!res.ok) {
       logEvent(slotLabel, 'gdrive', 'WARN', `DISPATCH_HTTP_${res.status}`);

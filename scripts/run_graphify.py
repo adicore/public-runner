@@ -10,7 +10,7 @@ kode repo privat tidak pernah tercetak di log publik GitHub Actions.
 
 from __future__ import annotations
 
-import fnmatch
+from functools import lru_cache
 import importlib.metadata
 import importlib.util
 import os
@@ -55,6 +55,11 @@ TRANSIENT_OUT_NAMES = {
     ".pytest_cache",
     ".DS_Store",
     "Thumbs.db",
+}
+
+# Direktori root di dalam graphify-out/ yang dilarang di-commit (sesuai AGENTS.md)
+EXCLUDED_OUT_ROOT_DIRS = {
+    "cache",
 }
 
 ROOT_OUTPUT_CANDIDATES = {
@@ -125,10 +130,57 @@ def is_forbidden_name(name: str) -> bool:
     return any(pat.search(name) for pat in FORBIDDEN_FILE_PATTERNS)
 
 
+@lru_cache(maxsize=256)
+def _glob_to_regex(pat: str) -> re.Pattern[str]:
+    """Konversi pola glob ala .gitignore menjadi regex full-match ('*' dan '?' tidak melintasi '/')."""
+    i = 0
+    n = len(pat)
+    out: list[str] = ["^"]
+    while i < n:
+        ch = pat[i]
+        if ch == "*":
+            if i + 1 < n and pat[i + 1] == "*":
+                if i + 2 < n and pat[i + 2] == "/":
+                    out.append("(?:.*/)?")
+                    i += 3
+                else:
+                    out.append(".*")
+                    i += 2
+            else:
+                out.append("[^/]*")
+                i += 1
+        elif ch == "?":
+            out.append("[^/]")
+            i += 1
+        elif ch == "[":
+            j = i + 1
+            if j < n and pat[j] in ("!", "^"):
+                j += 1
+            if j < n and pat[j] == "]":
+                j += 1
+            while j < n and pat[j] != "]":
+                j += 1
+            if j >= n:
+                out.append(r"\[")
+                i += 1
+            else:
+                cls = pat[i + 1 : j]
+                if cls.startswith("!"):
+                    cls = "^" + cls[1:]
+                cls = cls.replace("\\", "\\\\")
+                out.append(f"[{cls}]")
+                i = j + 1
+        else:
+            out.append(re.escape(ch))
+            i += 1
+    out.append("$")
+    return re.compile("".join(out))
+
+
 def parse_graphifyignore(repo_dir: Path) -> list[tuple[bool, bool, str]]:
     """
     Mengembalikan list rule: (is_dir_only, is_anchored, pattern_posix).
-    Mendukung komentar #, baris kosong, trailing /, leading /, dan glob dasar.
+    Mendukung komentar #, baris kosong, trailing /, leading /, dan glob ala .gitignore.
     """
     ignore_file = repo_dir / ".graphifyignore"
     if not ignore_file.is_file() or ignore_file.is_symlink():
@@ -142,50 +194,40 @@ def parse_graphifyignore(repo_dir: Path) -> list[tuple[bool, bool, str]]:
         line = raw_line.strip()
         if not line or line.startswith("#") or line.startswith("!"):
             continue
+        line = line.replace("\\", "/")
         dir_only = line.endswith("/")
         if dir_only:
             line = line.rstrip("/")
         anchored = line.startswith("/")
         if anchored:
             line = line.lstrip("/")
-        line = line.replace("\\", "/")
+        if not anchored and "/" in line and not line.startswith("**/"):
+            anchored = True
+        line = re.sub(r"(?:\*\*/)+", "**/", line)
         if line:
             rules.append((dir_only, anchored, line))
     return rules
 
 
 def matches_ignore(rel_posix: str, is_dir: bool, rules: list[tuple[bool, bool, str]]) -> bool:
-    parts = PurePosixPath(rel_posix).parts
-    base_name = parts[-1] if parts else rel_posix
+    norm_rel = rel_posix.strip("/")
+    if not norm_rel:
+        return False
+    parts = PurePosixPath(norm_rel).parts
+    base_name = parts[-1]
     for dir_only, anchored, pat in rules:
-        if dir_only and not is_dir:
-            # Tetap kecualikan jika salah satu parent folder cocok
-            if not any(fnmatch.fnmatch(seg, pat) for seg in parts[:-1]):
-                continue
-            return True
-        if anchored:
-            if fnmatch.fnmatch(rel_posix, pat):
+        rx = _glob_to_regex(pat)
+        if anchored or "/" in pat:
+            if rx.match(norm_rel) and (not dir_only or is_dir):
                 return True
-            if dir_only and (rel_posix == pat or rel_posix.startswith(pat + "/")):
-                return True
+            for idx in range(1, len(parts)):
+                if rx.match("/".join(parts[:idx])):
+                    return True
             continue
-        if "/" in pat:
-            norm = pat
-            if norm.startswith("**/"):
-                sub = norm[3:]
-                if fnmatch.fnmatch(rel_posix, sub) or fnmatch.fnmatch(rel_posix, "*/" + sub):
-                    return True
-            if norm.endswith("/**"):
-                prefix = norm[:-3]
-                if rel_posix == prefix or rel_posix.startswith(prefix + "/"):
-                    return True
-            if fnmatch.fnmatch(rel_posix, norm):
-                return True
-        else:
-            if fnmatch.fnmatch(base_name, pat):
-                return True
-            if any(fnmatch.fnmatch(seg, pat) for seg in parts[:-1]):
-                return True
+        if rx.match(base_name) and (not dir_only or is_dir):
+            return True
+        if any(rx.match(seg) for seg in parts[:-1]):
+            return True
     return False
 
 
@@ -237,9 +279,12 @@ def build_safe_scan_dir(repo_dir: Path, scan_dir: Path, target_dir: str) -> None
             dest_f.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(full_f, dest_f)
 
-    # Salin output graphify-out sebelumnya agar mode inkremental tetap bisa membaca state lama
+    # Salin output graphify-out sebelumnya hanya bila cache/ pendukungnya ikut ada
+    # agar mode inkremental tidak membaca manifest.json tanpa cache AST (yang tidak di-commit).
     old_out = repo_real / target_dir
-    if old_out.exists() and not old_out.is_symlink() and old_out.is_dir():
+    old_cache = old_out / "cache"
+    has_old_cache = old_cache.exists() and not old_cache.is_symlink() and old_cache.is_dir()
+    if old_out.exists() and not old_out.is_symlink() and old_out.is_dir() and has_old_cache:
         dest_out = scan_dir / target_dir
         for root, dirnames, filenames in os.walk(old_out, followlinks=False):
             rpath = Path(root)
@@ -382,11 +427,25 @@ def snapshot_root_files(scan_dir: Path) -> dict[str, tuple[int, int]]:
 def has_nonempty_dir_output(out_dir: Path) -> bool:
     if not out_dir.exists() or out_dir.is_symlink() or not out_dir.is_dir():
         return False
-    for root, dirnames, filenames in os.walk(out_dir, followlinks=False):
-        dirnames[:] = [d for d in dirnames if not (Path(root) / d).is_symlink() and d not in TRANSIENT_OUT_NAMES]
+    out_real = out_dir.resolve()
+    for root, dirnames, filenames in os.walk(out_real, followlinks=False):
+        rpath = Path(root)
+        rel_r = rpath.relative_to(out_real)
+        dirnames[:] = [
+            d for d in dirnames
+            if not (rpath / d).is_symlink()
+            and d not in TRANSIENT_OUT_NAMES
+            and not (rel_r == Path(".") and d.lower() in EXCLUDED_OUT_ROOT_DIRS)
+            and not is_forbidden_name(d)
+        ]
         for fname in filenames:
-            fp = Path(root) / fname
-            if fp.is_symlink() or fname in TRANSIENT_OUT_NAMES:
+            fp = rpath / fname
+            if (
+                fp.is_symlink()
+                or fname in TRANSIENT_OUT_NAMES
+                or (rel_r == Path(".") and fname.lower() in EXCLUDED_OUT_ROOT_DIRS)
+                or is_forbidden_name(fname)
+            ):
                 continue
             try:
                 if fp.stat().st_size > 0:
@@ -428,59 +487,72 @@ def replace_repo_output(src_dir: Path | None, root_files: list[Path], repo_dir: 
     if tmp_stage.exists():
         shutil.rmtree(tmp_stage)
     tmp_stage.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stage_real = tmp_stage.resolve()
 
-    count = 0
-    if src_dir is not None and src_dir.exists() and not src_dir.is_symlink():
-        src_real = src_dir.resolve()
-        for root, dirnames, filenames in os.walk(src_real, followlinks=False):
+    try:
+        count = 0
+        if src_dir is not None and src_dir.exists() and not src_dir.is_symlink():
+            src_real = src_dir.resolve()
+            for root, dirnames, filenames in os.walk(src_real, followlinks=False):
+                rpath = Path(root)
+                rel_r = rpath.relative_to(src_real)
+                dirnames[:] = [
+                    d for d in sorted(dirnames)
+                    if not (rpath / d).is_symlink()
+                    and d not in TRANSIENT_OUT_NAMES
+                    and not (rel_r == Path(".") and d.lower() in EXCLUDED_OUT_ROOT_DIRS)
+                    and not is_forbidden_name(d)
+                ]
+                for fname in sorted(filenames):
+                    fp = rpath / fname
+                    if (
+                        fp.is_symlink()
+                        or fname in TRANSIENT_OUT_NAMES
+                        or (rel_r == Path(".") and fname.lower() in EXCLUDED_OUT_ROOT_DIRS)
+                        or is_forbidden_name(fname)
+                    ):
+                        continue
+                    if not fp.is_file():
+                        continue
+                    rel_p = (rel_r / fname) if rel_r != Path(".") else Path(fname)
+                    dest_f = (stage_real / rel_p).resolve()
+                    if not str(dest_f).startswith(str(stage_real) + os.sep):
+                        raise RuntimeError("OUTPUT_PATH_TRAVERSAL")
+                    dest_f.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(fp, dest_f)
+                    count += 1
+
+        for rf in root_files:
+            if (
+                rf.is_symlink()
+                or not rf.is_file()
+                or rf.name.lower() in EXCLUDED_OUT_ROOT_DIRS
+                or is_forbidden_name(rf.name)
+            ):
+                continue
+            dest_f = (stage_real / rf.name).resolve()
+            if not str(dest_f).startswith(str(stage_real) + os.sep):
+                raise RuntimeError("OUTPUT_PATH_TRAVERSAL")
+            shutil.copyfile(rf, dest_f)
+            count += 1
+
+        if count == 0:
+            return 0
+
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for root, dirnames, filenames in os.walk(stage_real, followlinks=False):
             rpath = Path(root)
-            rel_r = rpath.relative_to(src_real)
-            dirnames[:] = [
-                d for d in sorted(dirnames)
-                if not (rpath / d).is_symlink()
-                and d not in TRANSIENT_OUT_NAMES
-                and not is_forbidden_name(d)
-            ]
-            for fname in sorted(filenames):
-                fp = rpath / fname
-                if fp.is_symlink() or fname in TRANSIENT_OUT_NAMES or is_forbidden_name(fname):
-                    continue
-                if not fp.is_file():
-                    continue
-                rel_p = (rel_r / fname) if rel_r != Path(".") else Path(fname)
-                dest_f = (tmp_stage / rel_p).resolve()
-                if not str(dest_f).startswith(str(tmp_stage.resolve()) + os.sep):
-                    raise RuntimeError("OUTPUT_PATH_TRAVERSAL")
-                dest_f.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(fp, dest_f)
-                count += 1
+            rel_r = rpath.relative_to(stage_real)
+            for d in dirnames:
+                (dest_dir / rel_r / d).mkdir(parents=True, exist_ok=True)
+            for fname in filenames:
+                shutil.copyfile(rpath / fname, dest_dir / rel_r / fname)
 
-    for rf in root_files:
-        if rf.is_symlink() or not rf.is_file() or is_forbidden_name(rf.name):
-            continue
-        dest_f = (tmp_stage / rf.name).resolve()
-        if not str(dest_f).startswith(str(tmp_stage.resolve()) + os.sep):
-            raise RuntimeError("OUTPUT_PATH_TRAVERSAL")
-        shutil.copyfile(rf, dest_f)
-        count += 1
-
-    if count == 0:
+        return count
+    finally:
         shutil.rmtree(tmp_stage, ignore_errors=True)
-        return 0
-
-    if dest_dir.exists():
-        shutil.rmtree(dest_dir)
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    for root, dirnames, filenames in os.walk(tmp_stage, followlinks=False):
-        rpath = Path(root)
-        rel_r = rpath.relative_to(tmp_stage)
-        for d in dirnames:
-            (dest_dir / rel_r / d).mkdir(parents=True, exist_ok=True)
-        for fname in filenames:
-            shutil.copyfile(rpath / fname, dest_dir / rel_r / fname)
-
-    shutil.rmtree(tmp_stage, ignore_errors=True)
-    return count
 
 
 def build_attempts(

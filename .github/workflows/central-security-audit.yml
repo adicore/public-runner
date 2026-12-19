@@ -244,7 +244,7 @@ jobs:
           retention-days: 30
 
       - name: Push or PR Report to Target Repo
-        if: always() && steps.filter.outputs.run == 'true' && secrets.SYNC_PAT != ''
+        if: always() && steps.filter.outputs.run == 'true'
         env:
           TARGET_REPO: ${{ matrix.repo }}
           PERSIST_MODE: ${{ inputs.persist_mode }}
@@ -252,6 +252,10 @@ jobs:
           GH_TOKEN: ${{ secrets.SYNC_PAT }}
         run: |
           set -euo pipefail
+          if [ -z "${AUDIT_TOKEN:-}" ]; then
+            echo "[PERSIST] SYNC_PAT tidak tersedia, lewati push laporan."
+            exit 0
+          fi
           SRC_DIR="$RUNNER_TEMP/reports/${TARGET_REPO}/security-reports"
           test -f "$SRC_DIR/semgrep-latest.json" || exit 0
           test -f "$SRC_DIR/SEMGREP_TRIAGE.md" || exit 0

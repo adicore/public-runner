@@ -42,10 +42,10 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, 
 ## Pipeline Graphify lokal (script & workflow)
 - File yang terkait pipeline Graphify: `scripts/run_graphify.py`, `scripts/sync-graphify.js`, `.github/workflows/sync-graphify.yml`.
 - Jangan melemahkan atau menghapus:
-  * sanitasi stdout/stderr CLI (`emit_summary`, `logSanitizedCliSummary`),
-  * pemeriksaan secret leak (`SECRET_VALUE_PATTERNS`, `TOKEN_LEAK_BLOCKED`, `SYNC_PAT`/`GITHUB_TOKEN` tidak diteruskan ke CLI),
-  * validasi path/symlink (`OUTPUT_PATH_TRAVERSAL`, `SYMLINK_BLOCKED`, `FORBIDDEN_TARGET_DIRS`),
-  * allowlist repo (`ALLOWED_REPOS`) dan target dir (`graphify-out`).
+ * sanitasi stdout/stderr CLI (`emit_summary`, `logSanitizedCliSummary`),
+ * pemeriksaan secret leak (`SECRET_VALUE_PATTERNS`, `TOKEN_LEAK_BLOCKED`, `SYNC_PAT`/`GITHUB_TOKEN` tidak diteruskan ke CLI),
+ * validasi path/symlink (`OUTPUT_PATH_TRAVERSAL`, `SYMLINK_BLOCKED`, `FORBIDDEN_TARGET_DIRS`),
+ * allowlist repo (`ALLOWED_REPOS`) dan target dir (`graphify-out`).
 - Jangan mengubah trigger/permission `sync-graphify.yml` tanpa instruksi eksplisit.
 - Pastikan workflow deploy/sync lain (`deploy-*.yml`, `sync-travego-assets.yml`, `obfuscate-deploy.yml`, dll.) memiliki `paths-ignore: graphify-out/**` agar commit graph tidak memicu deploy ulang.
 - `[skip ci]` pada pesan commit Graphify TIDAK menghentikan workflow GitHub Actions lain; `paths-ignore` di masing-masing workflow tetap wajib.
@@ -53,21 +53,22 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, 
 
 ## graphify (Graphify Cloud MCP)
 - Proyek ini terhubung ke Graphify Cloud melalui MCP server `graphify`.
-- Untuk pertanyaan struktural - hubungan antar workflow, workflow mana yang memanggil script tertentu, alur deploy/sync/backup/audit/massal, input/output script, atau dampak perubahan workflow - PRIORITASKAN penggunaan tool MCP `graphify` sebelum `grep` atau membaca banyak file `.yml`/`.js` mentah.
+- Untuk pertanyaan struktural - hubungan antar workflow, workflow mana yang memanggil script tertentu, alur deploy/sync/backup/audit/massal, input/output script, atau dampak perubahan workflow - gunakan output lokal `graphify-out/` sebagai sumber utama (lihat bagian `Graphify local output`), dan jadikan tool MCP `graphify` sebagai pelengkap/fallback saat terhubung dan kuota harian tersedia.
 - Scope repo: HANYA `public-runner` (`.github/workflows/**` dan `scripts/**`). Jangan mencampur hasil graph dari `dashboard_travego` atau `dashboard-pusat`.
 - Graph Graphify Cloud mengikuti branch default (`main`) yang sudah di-push. Untuk perubahan lokal yang belum di-commit/push, baca file lokal secara langsung.
 - Temuan dari graph BUKAN izin untuk menjalankan atau mengubah workflow. Workflow berikut tetap berisiko tinggi/destruktif dan wajib instruksi eksplisit pengguna sebelum diedit atau dijalankan:
-  * `nuke-client.yml`
-  * `mass-push.yml`, `mass-purge-cache.yml`, `mass-token-scopes.yml`
-  * `deploy-travego.yml`, `deploy-pusat.yml`, `obfuscate-deploy.yml`
-  * `backup-repos-to-github.yml`, `sync-*.yml`, `drift-check.yml`, `onboarding-deploy.yml`
+ * `nuke-client.yml`
+ * `mass-push.yml`, `mass-purge-cache.yml`, `mass-token-scopes.yml`
+ * `deploy-travego.yml`, `deploy-pusat.yml`, `obfuscate-deploy.yml`
+ * `backup-repos-to-github.yml`, `sync-*.yml`, `drift-check.yml`, `onboarding-deploy.yml`
 - Jangan pernah menyalin secret, token, credential, atau isi GitHub Secrets ke jawaban/laporan.
 - Tetap patuhi aturan proyek: jangan mengedit `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, `dashboard-pusat/src/client-worker-bundled.js`, atau melemahkan langkah audit/verifikasi tanpa izin.
 
 ## Graphify local output
 - Snapshot graph kode tersedia di `graphify-out/GRAPH_REPORT.md` dan `graphify-out/graph.json` (diperbarui otomatis via GitHub Actions).
 - Untuk pertanyaan arsitektur, alur data, atau relasi fungsi:
-  1. Jika tool MCP `graphify` terhubung, prioritaskan query via MCP (data live dari Graphify Cloud).
-  2. Jika MCP tidak tersedia, baca `graphify-out/GRAPH_REPORT.md` atau gunakan pencarian terbatas di `graphify-out/graph.json` sebelum melakukan `grep`/membaca banyak file mentah.
+  1. PRIORITASKAN baca `graphify-out/GRAPH_REPORT.md` atau gunakan pencarian terbatas di `graphify-out/graph.json` (snapshot lokal tanpa kuota harian).
+  2. Gunakan tool MCP `graphify` (Graphify Cloud) hanya sebagai pelengkap/fallback bila terhubung, kuota harian tersedia, atau butuh query relasi lintas-file secara live.
+  3. Jika keduanya tidak mencakup perubahan lokal yang belum di-push, lakukan `grep`/baca file lokal secara langsung.
 - Jangan mengedit file di dalam `graphify-out/**` secara manual.
 - Jangan commit `graphify-out/cache/` jika ada.

@@ -1,0 +1,16 @@
+node_modules/
+
+# Secrets & environment lokal
+.dev.vars
+.env
+.env.*
+!.env.example
+clients.json
+
+# Agen lokal & OS
+.freebuff/
+.DS_Store
+Thumbs.db
+
+# Graphify cache lokal
+graphify-out/cache/

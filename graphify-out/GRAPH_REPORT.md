@@ -3,7 +3,7 @@
 ## Corpus Check
 - 9 files · ~7,647 words
 - Verdict: corpus is large enough that graph structure adds value.
-- Unclassified: 1 file(s) not represented in the graph (top: (none) 1)
+- Unclassified: 2 file(s) not represented in the graph (top: (none) 2)
 
 ## Summary
 - 150 nodes · 255 edges · 8 communities

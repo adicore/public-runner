@@ -9,6 +9,9 @@ on:
         description: 'Nama repo yang akan disinkronkan'
         required: true
 
+permissions:
+  contents: read
+
 concurrency:
   group: gdrive-sync-${{ github.event.client_payload.repo_name || github.event.inputs.repo_name || github.event.repository.name }}
   cancel-in-progress: true

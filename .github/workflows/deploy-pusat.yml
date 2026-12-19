@@ -34,6 +34,9 @@ jobs:
           node-version: "24.x"
           cache: "npm"
 
+      - name: Install Dependencies
+        run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund --prefer-offline
+
       - name: Minify CSS (public/css)
         run: |
           find public/css -type f -name "*.css" -print0 | while IFS= read -r -d '' file; do

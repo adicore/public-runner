@@ -17,18 +17,18 @@
 - sync-cloudflare-to-gdrive.js
 - audit-usage.js
 - security.md — Standar Keamanan
-- AGENTS.md — public-runner (GitHub Actions Hub)
+- AGENTS.md - public-runner (GitHub Actions Hub)
 - engineering.md — Standar Rekayasa & Kualitas
 
 ## God Nodes (most connected - your core abstractions)
 1. `main()` - 15 edges
 2. `SafeSyncError` - 13 edges
 3. `syncSingleRepo()` - 11 edges
-4. `security.md — Standar Keamanan` - 10 edges
-5. `AGENTS.md - public-runner (GitHub Actions Hub)` - 10 edges
-6. `build_safe_scan_dir()` - 8 edges
-7. `main()` - 8 edges
-8. `backupSingleRepo()` - 8 edges
+4. `AGENTS.md - public-runner (GitHub Actions Hub)` - 10 edges
+5. `security.md — Standar Keamanan` - 10 edges
+6. `backupSingleRepo()` - 8 edges
+7. `build_safe_scan_dir()` - 8 edges
+8. `main()` - 8 edges
 9. `build_attempts()` - 7 edges
 10. `main()` - 7 edges
 
@@ -67,7 +67,7 @@ Nodes (12): dependencies, node-fetch@^3.3.2, name, type, version, node-fetch, AD
 Cohesion: 0.18
 Nodes (10): API & logging, Autentikasi & otorisasi, Checklist wajib sebelum selesai, Cloudflare Workers, GitHub Actions / public-runner, Guardrail untuk agen AI, Input & output, Prinsip (+2 more)
 
-### Community 6 - "AGENTS.md — public-runner (GitHub Actions Hub)"
+### Community 6 - "AGENTS.md - public-runner (GitHub Actions Hub)"
 Cohesion: 0.20
 Nodes (9): AGENTS.md - public-runner (GitHub Actions Hub), Alur utama, Aturan untuk agen, Aturan wajib saat tugas fitur/keamanan, Dokumen standar wajib, graphify (Graphify Cloud MCP), Graphify local output, Pemetaan tugas -> dokumen (+1 more)
 
@@ -82,7 +82,7 @@ Nodes (7): Alur kerja, Definition of Done, engineering.md — Standar Rekayasa &
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Pipeline Graphify lokal (script & workflow)` connect `sync-graphify.js` to `run_graphify.py`, `AGENTS.md — public-runner (GitHub Actions Hub)`?**
+- **Why does `Pipeline Graphify lokal (script & workflow)` connect `sync-graphify.js` to `run_graphify.py`, `AGENTS.md - public-runner (GitHub Actions Hub)`?**
   _High betweenness centrality (0.322) - this node is a cross-community bridge._
 - **What connects `RFC-4180` to the rest of the system?**
   _1 weakly-connected nodes found - possible documentation gaps or missing edges._

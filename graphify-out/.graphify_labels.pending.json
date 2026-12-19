@@ -1,10 +1,11 @@
 {
   "0": "run_graphify.py",
   "1": "sync-graphify.js",
-  "2": "backup-repos.js",
-  "3": "sync-cloudflare-to-gdrive.js",
+  "2": "sync-cloudflare-to-gdrive.js",
+  "3": "backup-repos.js",
   "4": "audit-usage.js",
   "5": "security.md — Standar Keamanan",
   "6": "AGENTS.md - public-runner (GitHub Actions Hub)",
-  "7": "engineering.md — Standar Rekayasa & Kualitas"
+  "7": "engineering.md — Standar Rekayasa & Kualitas",
+  "8": "Central Security Audit via `public-runner`"
 }

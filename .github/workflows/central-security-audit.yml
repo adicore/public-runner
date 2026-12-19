@@ -1,0 +1,292 @@
+name: Central Security Audit (Dashboard System)
+
+on:
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: 'Daftar repo target (pisahkan koma), kosongkan untuk semua'
+        required: false
+        default: 'dashboard_travego,dashboard-pusat'
+      persist_mode:
+        description: 'Mode simpan laporan: pr atau direct'
+        required: false
+        default: 'pr'
+  schedule:
+    - cron: '0 2 * * *'
+
+permissions: {}
+
+concurrency:
+  group: central-security-audit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  audit-repos:
+    name: Semgrep Central Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        repo:
+          - dashboard_travego
+          - dashboard-pusat
+
+    steps:
+      - name: Check Target Filter
+        id: filter
+        run: |
+          set -euo pipefail
+          raw="${{ inputs.repos }}"
+          if [ -z "$raw" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          target="${{ matrix.repo }}"
+          if echo ",${raw}," | tr -d ' ' | grep -qF ",${target},"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout Target Repository
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: adicore/${{ matrix.repo }}
+          token: ${{ secrets.SYNC_PAT }}
+          ref: main
+          path: target
+          persist-credentials: false
+
+      - name: Setup Semgrep Venv
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/pip" install --quiet --disable-pip-version-check --no-input semgrep PyYAML
+          echo "[SEMGREP] installed=$("$RUNNER_TEMP/semgrep-venv/bin/semgrep" --version)"
+
+      - name: Run Sanitized Semgrep Scan
+        if: steps.filter.outputs.run == 'true'
+        env:
+          TARGET_REPO: ${{ matrix.repo }}
+        run: |
+          set -euo pipefail
+          cd target
+
+          CONFIG_ARGS=()
+          if [ -f .semgrep/dashboard-system.yml ]; then
+            CONFIG_ARGS+=(--config .semgrep/dashboard-system.yml)
+          else
+            CONFIG_ARGS+=(--config p/javascript)
+          fi
+
+          EXCLUDES=(
+            --exclude node_modules
+            --exclude dist
+            --exclude graphify-out
+            --exclude archive
+            --exclude src/client-worker-bundled.js
+            --exclude github-templates.js
+            --exclude src/templates/github-templates.js
+          )
+
+          rc=0
+          "$RUNNER_TEMP/semgrep-venv/bin/semgrep" scan \
+            "${CONFIG_ARGS[@]}" \
+            --metrics=off \
+            --disable-version-check \
+            --quiet \
+            --json \
+            --output "$RUNNER_TEMP/semgrep-${TARGET_REPO}.json" \
+            "${EXCLUDES[@]}" || rc=$?
+
+          if [ "$rc" -ge 2 ]; then
+            echo "[SEMGREP] status=FAIL code=SCAN_RUNTIME_ERROR rc=$rc"
+            exit "$rc"
+          fi
+
+          "$RUNNER_TEMP/semgrep-venv/bin/python" - <<'PY'
+          import hashlib, json, os, sys
+
+          repo_label = os.environ["TARGET_REPO"]
+          raw_path = os.path.join(os.environ["RUNNER_TEMP"], f"semgrep-{repo_label}.json")
+          with open(raw_path, "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          results = data.get("results") or []
+          scan_errors = data.get("errors") or []
+          errors = [r for r in results if str(r.get("extra", {}).get("severity", "")).upper() == "ERROR"]
+          warnings = [r for r in results if str(r.get("extra", {}).get("severity", "")).upper() != "ERROR"]
+
+          sha_val = os.environ.get("GITHUB_SHA", "")
+          ref_val = "main"
+          run_id_val = os.environ.get("GITHUB_RUN_ID", "")
+          run_attempt_val = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+
+          sanitized_findings = []
+          for r in sorted(
+              results,
+              key=lambda x: (
+                  0 if str(x.get("extra", {}).get("severity", "")).upper() == "ERROR" else 1,
+                  str(x.get("path", "")),
+                  int((x.get("start") or {}).get("line", 0)),
+              ),
+          ):
+              sev = str(r.get("extra", {}).get("severity", "INFO")).upper()
+              rule_id = str(r.get("check_id", "unknown"))
+              fpath = str(r.get("path", ""))
+              s_line = int((r.get("start") or {}).get("line", 0))
+              e_line = int((r.get("end") or {}).get("line", s_line))
+              msg = str(r.get("extra", {}).get("message", "")).replace("\n", " ").strip()
+              fp = hashlib.sha256(f"{repo_label}|{rule_id}|{fpath}|{s_line}|{e_line}|{sev}".encode("utf-8")).hexdigest()[:16]
+              fp_likely = rule_id.endswith("js-hardcoded-private-key") and fpath in ("src/api/ai-seo.js", "src/utils/auth.js")
+              sanitized_findings.append({
+                  "fingerprint": fp,
+                  "severity": sev,
+                  "blocking": sev == "ERROR",
+                  "rule_id": rule_id,
+                  "path": fpath,
+                  "start_line": s_line,
+                  "end_line": e_line,
+                  "message": msg,
+                  "false_positive_likely": fp_likely,
+                  "status": "open",
+              })
+
+          sanitized_engine_errors = [
+              {
+                  "type": str((e.get("type") or ["unknown"])[0] if isinstance(e.get("type"), list) else e.get("type", "unknown")),
+                  "level": str(e.get("level", "warn")),
+              }
+              for e in scan_errors if isinstance(e, dict)
+          ]
+
+          out_dir = os.path.join(os.environ["RUNNER_TEMP"], "reports", repo_label, "security-reports")
+          os.makedirs(out_dir, exist_ok=True)
+
+          report_json = {
+              "schema_version": "1.0",
+              "sanitized": True,
+              "audit_runner": "public-runner",
+              "repository": repo_label,
+              "ref": ref_val,
+              "commit_sha": sha_val,
+              "run_id": run_id_val,
+              "run_attempt": run_attempt_val,
+              "scanner": "semgrep",
+              "summary": {
+                  "total": len(results),
+                  "error": len(errors),
+                  "warning": len(warnings),
+                  "engine_errors": len(scan_errors),
+              },
+              "findings": sanitized_findings,
+              "engine_errors": sanitized_engine_errors,
+          }
+          with open(os.path.join(out_dir, "semgrep-latest.json"), "w", encoding="utf-8") as jf:
+              json.dump(report_json, jf, indent=2, ensure_ascii=False)
+              jf.write("\n")
+
+          by_rule = {}
+          for item in sanitized_findings:
+              k = (item["severity"], item["rule_id"])
+              by_rule[k] = by_rule.get(k, 0) + 1
+
+          md_lines = [
+              f"# Semgrep Triage Report — {repo_label}",
+              "",
+              "- Runner: `public-runner` (centralized audit)",
+              "- Sanitized: `true` (tanpa kode sumber, nilai secret, atau env)",
+              f"- Run ID: `{run_id_val}` (attempt `{run_attempt_val}`)",
+              f"- Total: **{len(results)}** | Blocking (`ERROR`): **{len(errors)}** | Advisory (`WARNING`/`INFO`): **{len(warnings)}** | Engine Errors: **{len(scan_errors)}**",
+              "",
+              "## Ringkasan per Rule",
+              "",
+              "| Severity | Rule | Jumlah |",
+              "|---|---|---|",
+          ]
+          for (sev, rule_id), cnt in sorted(by_rule.items(), key=lambda x: (0 if x[0][0] == "ERROR" else 1, x[0][1])):
+              md_lines.append(f"| {sev} | `{rule_id}` | {cnt} |")
+          md_lines.extend([
+              "",
+              "## Daftar Temuan (Tersanitasi)",
+              "",
+              "| Fingerprint | Severity | Rule | Lokasi | FP Likely | Catatan |",
+              "|---|---|---|---|---|---|",
+          ])
+          for item in sanitized_findings[:250]:
+              safe_msg = item["message"].replace("|", "/")
+              md_lines.append(f"| `{item['fingerprint']}` | {item['severity']} | `{item['rule_id']}` | `{item['path']}:{item['start_line']}` | {str(item['false_positive_likely']).lower()} | {safe_msg} |")
+          if len(sanitized_findings) > 250:
+              md_lines.extend(["", f"_Catatan: {len(sanitized_findings) - 250} temuan lanjutan tersedia di `security-reports/semgrep-latest.json`._"])
+
+          with open(os.path.join(out_dir, "SEMGREP_TRIAGE.md"), "w", encoding="utf-8") as mf:
+              mf.write("\n".join(md_lines) + "\n")
+
+          print(f"[REPORT] repo={repo_label} total={len(results)} error={len(errors)} warning={len(warnings)}")
+          PY
+
+      - name: Upload Report Artifacts
+        if: always() && steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: security-reports-${{ matrix.repo }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/reports/${{ matrix.repo }}/security-reports/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Push or PR Report to Target Repo
+        if: always() && steps.filter.outputs.run == 'true' && secrets.SYNC_PAT != ''
+        env:
+          TARGET_REPO: ${{ matrix.repo }}
+          PERSIST_MODE: ${{ inputs.persist_mode }}
+          AUDIT_TOKEN: ${{ secrets.SYNC_PAT }}
+        run: |
+          set -euo pipefail
+          SRC_DIR="$RUNNER_TEMP/reports/${TARGET_REPO}/security-reports"
+          test -f "$SRC_DIR/semgrep-latest.json" || exit 0
+          test -f "$SRC_DIR/SEMGREP_TRIAGE.md" || exit 0
+
+          rm -rf "$RUNNER_TEMP/push-target"
+          git clone --depth=1 --branch main "https://x-access-token:${AUDIT_TOKEN}@github.com/adicore/${TARGET_REPO}.git" "$RUNNER_TEMP/push-target"
+          cd "$RUNNER_TEMP/push-target"
+
+          mkdir -p security-reports
+          cp "$SRC_DIR/semgrep-latest.json" security-reports/semgrep-latest.json
+          cp "$SRC_DIR/SEMGREP_TRIAGE.md" security-reports/SEMGREP_TRIAGE.md
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f security-reports/semgrep-latest.json security-reports/SEMGREP_TRIAGE.md
+
+          if git diff --cached --quiet; then
+            echo "[PERSIST] Tidak ada perubahan laporan untuk ${TARGET_REPO}."
+            exit 0
+          fi
+
+          if [ "$PERSIST_MODE" = "direct" ]; then
+            git commit -m "chore(security): update sanitized semgrep reports [skip ci]"
+            git push origin main
+          else
+            BRANCH_NAME="security/audit-${GITHUB_RUN_ID}"
+            git checkout -b "$BRANCH_NAME"
+            git commit -m "chore(security): update sanitized semgrep reports [skip ci]"
+            git push -u origin "$BRANCH_NAME"
+            gh pr create \
+              --repo "adicore/${TARGET_REPO}" \
+              --base main \
+              --head "$BRANCH_NAME" \
+              --title "chore(security): semgrep audit reports (run ${GITHUB_RUN_ID})" \
+              --body "Laporan Semgrep tersanitasi hasil audit terpusat dari \`public-runner\`." || true
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT }}
+
+      - name: Cleanup Temp Files
+        if: always()
+        run: rm -rf target "$RUNNER_TEMP/semgrep-venv" "$RUNNER_TEMP/reports" "$RUNNER_TEMP/push-target"

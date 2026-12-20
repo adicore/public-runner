@@ -3,6 +3,13 @@
 ## Peran repo
 Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, dan sinkronisasi Graphify untuk seluruh klien/proyek Cloudflare.
 
+## Rujukan lintas repo (baca lebih dulu jika tersedia)
+- `../docs/PRODUCT.md` - ruang lingkup produk, aktor, fitur inti per repo.
+- `../docs/ARCHITECTURE.md` - alur deploy/sync, binding Cloudflare, kontrak lintas repo, Graphify.
+- `../docs/ROADMAP.md` - status migrasi, backlog, known issues.
+- Jika file di atas tidak ada (mis. repo di-clone terpisah), lanjutkan dengan `AGENTS.md` repo ini saja.
+- Jangan menyalin isi `docs/*` ke repo ini.
+
 ## Alur utama
 - `sync-travego-assets.yml` menyinkronkan `dashboard_travego/assets` -> `dashboard-assets`.
 - `deploy-travego.yml` / `obfuscate-deploy.yml` mendeploy proyek klien.

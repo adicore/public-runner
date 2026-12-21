@@ -1,0 +1,75 @@
+{
+  "description": "Legacy workflow yang dilindungi (tidak boleh diedit tanpa instruksi eksplisit). Setiap entri harus punya alasan dan dihapus setelah workflow terkait dipin/diperbarui.",
+  "entries": [
+    {
+      "repo": "dashboard-pusat",
+      "file": "drift-check.yml",
+      "rule": "unpinned_action",
+      "match": "actions/checkout@v4",
+      "reason": "Workflow dashboard-pusat dilindungi (.github read-only); menunggu izin eksplisit untuk pin SHA."
+    },
+    {
+      "repo": "dashboard-pusat",
+      "file": "drift-check.yml",
+      "rule": "unpinned_action",
+      "match": "actions/setup-node@v4",
+      "reason": "Workflow dashboard-pusat dilindungi (.github read-only); menunggu izin eksplisit untuk pin SHA."
+    },
+    {
+      "repo": "register",
+      "file": "sync-gdrive.yml",
+      "rule": "missing_permissions",
+      "match": "trigger-public-runner",
+      "reason": "Workflow register dilindungi; belum memiliki blok permissions eksplisit."
+    },
+    {
+      "repo": "Travel-Meta",
+      "file": "sync-gdrive.yml",
+      "rule": "missing_permissions",
+      "match": "trigger-public-runner",
+      "reason": "Workflow Travel-Meta dilindungi; belum memiliki blok permissions eksplisit."
+    },
+    {
+      "file": "backup-repos-to-github.yml",
+      "rule": "unpinned_action",
+      "match": "actions/checkout@v4",
+      "reason": "Workflow backup dilindungi; menunggu izin eksplisit untuk pin SHA."
+    },
+    {
+      "file": "backup-repos-to-github.yml",
+      "rule": "unpinned_action",
+      "match": "actions/setup-node@v4",
+      "reason": "Workflow backup dilindungi; menunggu izin eksplisit untuk pin SHA."
+    },
+    {
+      "file": "backup-repos-to-github.yml",
+      "rule": "node_version_eol",
+      "match": "20",
+      "reason": "Workflow backup dilindungi; masih Node 20, perlu izin eksplisit untuk naik ke 24."
+    },
+    {
+      "file": "reusable-gdrive-sync.yml",
+      "rule": "unpinned_action",
+      "match": "actions/checkout@v4",
+      "reason": "Reusable workflow dilindungi; menunggu izin eksplisit untuk pin SHA."
+    },
+    {
+      "file": "sync-graphify.yml",
+      "rule": "unpinned_action",
+      "match": "actions/checkout@v4",
+      "reason": "Workflow Graphify dilindungi; menunggu izin eksplisit untuk pin SHA."
+    },
+    {
+      "file": "sync-graphify.yml",
+      "rule": "unpinned_action",
+      "match": "actions/setup-node@v4",
+      "reason": "Workflow Graphify dilindungi; menunggu izin eksplisit untuk pin SHA."
+    },
+    {
+      "file": "sync-graphify.yml",
+      "rule": "unpinned_action",
+      "match": "actions/setup-python@v5",
+      "reason": "Workflow Graphify dilindungi; menunggu izin eksplisit untuk pin SHA."
+    }
+  ]
+}

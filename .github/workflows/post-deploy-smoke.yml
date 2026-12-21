@@ -1,0 +1,43 @@
+name: Smoke Test Pasca-Deploy
+
+on:
+  workflow_run:
+    workflows:
+      - "Deploy Worker Utama Pribadi & Mass Deploy Clients"
+      - "Deploy ke Worker Pusat"
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: post-deploy-smoke-${{ github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-test:
+    name: Smoke Test & Security Headers
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout public-runner (default branch)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.x'
+
+      - name: Jalankan smoke test endpoint publik
+        env:
+          SMOKE_PUSAT_URL: ${{ secrets.PUSAT_API_URL || 'https://dashboard-admin-pusat.accessed.workers.dev' }}
+          SMOKE_PUSAT_ALLOWED_ORIGIN: ${{ secrets.PUSAT_ALLOWED_ORIGIN || 'https://register.myadmin.web.id' }}
+          SMOKE_TRAVEGO_URL: ${{ secrets.TRAVEGO_PUBLIC_URL || secrets.TRAVEGO_SMOKE_URL }}
+          SMOKE_TRAVEGO_ALLOWED_ORIGIN: ${{ secrets.TRAVEGO_ALLOWED_ORIGIN }}
+        run: node scripts/smoke-test.js --timeout-ms 15000

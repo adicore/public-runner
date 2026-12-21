@@ -38,6 +38,8 @@ jobs:
         env:
           SMOKE_PUSAT_URL: ${{ secrets.PUSAT_API_URL || 'https://dashboard-admin-pusat.accessed.workers.dev' }}
           SMOKE_PUSAT_ALLOWED_ORIGIN: ${{ secrets.PUSAT_ALLOWED_ORIGIN || 'https://register.myadmin.web.id' }}
+          SMOKE_PUSAT_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          SMOKE_PUSAT_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           SMOKE_TRAVEGO_URL: ${{ secrets.TRAVEGO_PUBLIC_URL || secrets.TRAVEGO_SMOKE_URL }}
           SMOKE_TRAVEGO_ALLOWED_ORIGIN: ${{ secrets.TRAVEGO_ALLOWED_ORIGIN }}
         run: node scripts/smoke-test.js --timeout-ms 15000

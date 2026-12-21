@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  buildPublicSummary,
   extractTravegoCentralEndpoints,
+  formatContractOutput,
   pusatRouteSupports,
   verifyApiContract,
 } from '../scripts/verify-api-contract.js';
@@ -139,4 +141,28 @@ test('pusatRouteSupports checks prefix routes and required method', () => {
   assert.equal(pusatRouteSupports(index, '/v1/templates/detail/', 'POST'), false);
   assert.equal(pusatRouteSupports(index, '/api/sync-client-owner-email', 'POST'), true);
   assert.equal(pusatRouteSupports(index, '/api/not-found', 'GET'), false);
+});
+
+test('output default menyamarkan nama rute dan path repo privat, verbose menampilkan detail', () => {
+  const fixture = createFixture();
+  try {
+    const result = verifyApiContract({ travegoRoot: fixture.travego, pusatRoot: fixture.pusat });
+    const output = formatContractOutput(result).join('\n');
+    assert.equal(output.includes('/v1/templates'), false);
+    assert.equal(output.includes('sync-client-owner-email'), false);
+    assert.equal(output.includes('src/api/'), false);
+    assert.equal(output.includes('worker/'), false);
+    assert.equal(output.includes('[CONTRACT] endpoints=3'), true);
+
+    const summary = JSON.stringify(buildPublicSummary(result));
+    assert.equal(summary.includes('/v1/templates'), false);
+    assert.equal(summary.includes('sync-client-owner-email'), false);
+    assert.equal(summary.includes('src/api/'), false);
+
+    const verbose = formatContractOutput(result, { verbose: true }).join('\n');
+    assert.equal(verbose.includes('/v1/templates'), true);
+    assert.equal(verbose.includes('src/api/settings.js'), true);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
 });

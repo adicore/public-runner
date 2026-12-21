@@ -155,8 +155,56 @@ export function verifyApiContract({ travegoRoot, pusatRoot }) {
   };
 }
 
+function sanitizeCheckForPublicLog(check, endpoints) {
+  if (check.name.startsWith('route ')) {
+    const index = endpoints.findIndex((endpoint) => check.name.includes(` ${endpoint.route} `));
+    return {
+      ok: check.ok,
+      label: `route pusat #${index >= 0 ? index + 1 : '?'} sesuai kontrak`,
+      detail: check.ok ? '' : 'route/method tidak ditemukan di pusat',
+    };
+  }
+  if (check.name.includes('sync-client-owner-email')) {
+    return {
+      ok: check.ok,
+      label: 'handler sinkronisasi owner email memeriksa admin/JWT di server',
+      detail: check.ok ? '' : 'pemeriksaan auth tidak ditemukan',
+    };
+  }
+  return { ok: check.ok, label: check.name, detail: '' };
+}
+
+export function buildPublicSummary(result) {
+  return {
+    ok: result.ok,
+    endpoints: result.endpoints.length,
+    checks: result.checks.length,
+    failures: result.failures.length,
+    results: result.checks.map((check) => {
+      const safe = sanitizeCheckForPublicLog(check, result.endpoints);
+      return { ok: safe.ok, name: safe.label, detail: safe.detail };
+    }),
+  };
+}
+
+export function formatContractOutput(result, { verbose = false } = {}) {
+  const lines = [];
+  if (verbose) {
+    for (const check of result.checks) {
+      lines.push(`[${check.ok ? 'PASS' : 'FAIL'}] ${check.name}${check.detail ? ` | ${check.detail}` : ''}`);
+    }
+  } else {
+    for (const check of result.checks) {
+      const safe = sanitizeCheckForPublicLog(check, result.endpoints);
+      lines.push(`[${safe.ok ? 'PASS' : 'FAIL'}] ${safe.label}${safe.detail ? ` | ${safe.detail}` : ''}`);
+    }
+  }
+  lines.push(`[CONTRACT] endpoints=${result.endpoints.length} checks=${result.checks.length} failures=${result.failures.length}`);
+  return lines;
+}
+
 function parseArgs(argv) {
-  const args = { travego: '', pusat: '', json: false };
+  const args = { travego: '', pusat: '', json: false, verbose: false };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === '--travego' && argv[i + 1]) {
@@ -167,8 +215,10 @@ function parseArgs(argv) {
       i += 1;
     } else if (token === '--json') {
       args.json = true;
+    } else if (token === '--verbose') {
+      args.verbose = true;
     } else if (token === '--help' || token === '-h') {
-      console.log('Usage: node scripts/verify-api-contract.js --travego <dir> --pusat <dir> [--json]');
+      console.log('Usage: node scripts/verify-api-contract.js --travego <dir> --pusat <dir> [--json] [--verbose]');
       process.exit(0);
     } else {
       throw new Error(`Argumen tidak dikenal: ${token}`);
@@ -187,12 +237,11 @@ export function main(argv = process.argv.slice(2)) {
     pusatRoot: path.resolve(args.pusat),
   });
   if (args.json) {
-    console.log(JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(args.verbose ? result : buildPublicSummary(result), null, 2));
   } else {
-    for (const check of result.checks) {
-      console.log(`[${check.ok ? 'PASS' : 'FAIL'}] ${check.name}${check.detail ? ` | ${check.detail}` : ''}`);
+    for (const line of formatContractOutput(result, { verbose: args.verbose })) {
+      console.log(line);
     }
-    console.log(`[CONTRACT] endpoints=${result.endpoints.length} checks=${result.checks.length} failures=${result.failures.length}`);
   }
   if (!result.ok) process.exitCode = 1;
   return result;

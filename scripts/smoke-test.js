@@ -49,6 +49,16 @@ export function normalizeBaseUrl(raw) {
   return url.toString().replace(/\/+$/, '');
 }
 
+function readAccessPair(clientIdRaw, clientSecretRaw) {
+  const clientId = String(clientIdRaw || '').trim();
+  const clientSecret = String(clientSecretRaw || '').trim();
+  if (!clientId && !clientSecret) return null;
+  if (!clientId || !clientSecret) {
+    throw new Error('Access client ID dan client secret harus diisi berpasangan.');
+  }
+  return { accessClientId: clientId, accessClientSecret: clientSecret };
+}
+
 export function buildTargetsFromEnv(env = process.env) {
   const targets = [];
 
@@ -64,12 +74,14 @@ export function buildTargetsFromEnv(env = process.env) {
       const baseUrl = normalizeBaseUrl(item?.baseUrl || item?.url);
       if (!baseUrl) continue;
       const profile = item.profile === 'pusat' || item.profile === 'travego' ? item.profile : 'travego';
+      const access = readAccessPair(item.accessClientId, item.accessClientSecret);
       targets.push({
         name: String(item.name || profile).trim().slice(0, 40),
         baseUrl,
         profile,
         allowedOrigin: item.allowedOrigin ? String(item.allowedOrigin).trim() : '',
         routes: Array.isArray(item.routes) ? item.routes : undefined,
+        ...(access || {}),
       });
     }
     return targets;
@@ -77,11 +89,16 @@ export function buildTargetsFromEnv(env = process.env) {
 
   const pusatUrl = normalizeBaseUrl(env.SMOKE_PUSAT_URL || env.PUSAT_API_URL || '');
   if (pusatUrl) {
+    const access = readAccessPair(
+      env.SMOKE_PUSAT_ACCESS_CLIENT_ID || env.CF_ACCESS_CLIENT_ID,
+      env.SMOKE_PUSAT_ACCESS_CLIENT_SECRET || env.CF_ACCESS_CLIENT_SECRET
+    );
     targets.push({
       name: 'pusat',
       baseUrl: pusatUrl,
       profile: 'pusat',
       allowedOrigin: String(env.SMOKE_PUSAT_ALLOWED_ORIGIN || '').trim(),
+      ...(access || {}),
     });
   }
 
@@ -141,18 +158,52 @@ function contentTypeMatches(headers, expected) {
   return true;
 }
 
+export function isCloudflareAccessRedirect(res) {
+  if (!res || res.status < 300 || res.status >= 400) return false;
+  const location = String(res.headers?.get?.('location') || '').trim();
+  if (!location) return false;
+  try {
+    const parsed = new URL(location, 'https://smoke.invalid');
+    return (
+      parsed.hostname.toLowerCase().endsWith('.cloudflareaccess.com') ||
+      parsed.pathname.toLowerCase().includes('/cdn-cgi/access/login')
+    );
+  } catch (_) {
+    return /cloudflareaccess\.com|\/cdn-cgi\/access\/login/i.test(location);
+  }
+}
+
+function buildAccessHeaders(target) {
+  const clientId = String(target?.accessClientId || '').trim();
+  const clientSecret = String(target?.accessClientSecret || '').trim();
+  if (!clientId || !clientSecret) return {};
+  return {
+    'CF-Access-Client-Id': clientId,
+    'CF-Access-Client-Secret': clientSecret,
+  };
+}
+
+function accessRedirectDetail(res, hasAccessToken) {
+  const hint = hasAccessToken
+    ? 'service token ditolak atau tidak diizinkan policy Access'
+    : 'konfigurasikan SMOKE_PUSAT_ACCESS_CLIENT_ID/SECRET (CF_ACCESS_CLIENT_ID/SECRET)';
+  return `status=${res.status} redirect ke Cloudflare Access (${hint})`;
+}
+
 export async function runTargetSmoke(target, { fetchImpl = fetch, timeoutMs = 15000 } = {}) {
   const profile = DEFAULT_PROFILES[target.profile] || DEFAULT_PROFILES.travego;
   const routes = Array.isArray(target.routes) && target.routes.length ? target.routes : profile.routes;
   const checks = [];
   const push = (name, ok, detail = '') => checks.push({ target: target.name, name, ok: Boolean(ok), detail });
+  const accessHeaders = buildAccessHeaders(target);
+  const hasAccessToken = Object.keys(accessHeaders).length > 0;
 
   const request = async (pathName, options = {}) => {
-    const headers = { 'User-Agent': 'dashboard-system-smoke/1.0', ...(options.headers || {}) };
+    const headers = { 'User-Agent': 'dashboard-system-smoke/1.0', ...accessHeaders, ...(options.headers || {}) };
     const res = await fetchImpl(`${target.baseUrl}${pathName}`, {
       method: options.method || 'GET',
       headers,
-      redirect: options.redirect || 'follow',
+      redirect: options.redirect || 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
     return res;
@@ -162,6 +213,15 @@ export async function runTargetSmoke(target, { fetchImpl = fetch, timeoutMs = 15
     const routePath = String(route.path || '/');
     try {
       const res = await request(routePath);
+      if (isCloudflareAccessRedirect(res)) {
+        if (route.authFailClosed) {
+          push(`route ${routePath} status`, true, `status=${res.status} (dilindungi Cloudflare Access)`);
+        } else {
+          push(`route ${routePath} status`, false, accessRedirectDetail(res, hasAccessToken));
+        }
+        try { await res.body?.cancel?.(); } catch (_) {}
+        continue;
+      }
       const expected = Array.isArray(route.expectStatus) && route.expectStatus.length ? route.expectStatus : [200];
       const statusOk = expected.includes(res.status);
       push(`route ${routePath} status`, statusOk, `status=${res.status}`);
@@ -199,8 +259,12 @@ export async function runTargetSmoke(target, { fetchImpl = fetch, timeoutMs = 15
   const corsRoute = target.profile === 'pusat' ? '/v1/health' : '/';
   try {
     const res = await request(corsRoute, { headers: { Origin: ROGUE_ORIGIN } });
-    const problems = validateCorsHeaders(res.headers, '');
-    push('CORS origin asing ditolak', problems.length === 0, problems.length ? problems.join('; ') : 'ok');
+    if (isCloudflareAccessRedirect(res)) {
+      push('CORS origin asing ditolak', false, accessRedirectDetail(res, hasAccessToken));
+    } else {
+      const problems = validateCorsHeaders(res.headers, '');
+      push('CORS origin asing ditolak', problems.length === 0, problems.length ? problems.join('; ') : 'ok');
+    }
     try { await res.body?.cancel?.(); } catch (_) {}
   } catch (err) {
     push('CORS origin asing ditolak', false, `error=${err?.name || 'FetchError'}`);
@@ -209,8 +273,12 @@ export async function runTargetSmoke(target, { fetchImpl = fetch, timeoutMs = 15
   if (target.allowedOrigin) {
     try {
       const res = await request(corsRoute, { headers: { Origin: target.allowedOrigin } });
-      const problems = validateCorsHeaders(res.headers, target.allowedOrigin);
-      push('CORS origin allowlist', problems.length === 0, problems.length ? problems.join('; ') : 'ok');
+      if (isCloudflareAccessRedirect(res)) {
+        push('CORS origin allowlist', false, accessRedirectDetail(res, hasAccessToken));
+      } else {
+        const problems = validateCorsHeaders(res.headers, target.allowedOrigin);
+        push('CORS origin allowlist', problems.length === 0, problems.length ? problems.join('; ') : 'ok');
+      }
       try { await res.body?.cancel?.(); } catch (_) {}
     } catch (err) {
       push('CORS origin allowlist', false, `error=${err?.name || 'FetchError'}`);
@@ -220,8 +288,9 @@ export async function runTargetSmoke(target, { fetchImpl = fetch, timeoutMs = 15
   for (const probePath of SENSITIVE_PROBE_PATHS) {
     try {
       const res = await request(probePath, { redirect: 'manual' });
-      const blocked = res.status === 403 || res.status === 404;
-      push(`sensitive ${probePath}`, blocked, `status=${res.status}`);
+      const accessRedirect = isCloudflareAccessRedirect(res);
+      const blocked = res.status === 403 || res.status === 404 || accessRedirect;
+      push(`sensitive ${probePath}`, blocked, `status=${res.status}${accessRedirect ? ' (Cloudflare Access)' : ''}`);
       try { await res.body?.cancel?.(); } catch (_) {}
     } catch (err) {
       push(`sensitive ${probePath}`, false, `error=${err?.name || 'FetchError'}`);

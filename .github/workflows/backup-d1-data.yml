@@ -32,9 +32,8 @@ jobs:
       - name: Export data D1, kompresi gzip & enkripsi AES-256-GCM
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Wajib token terbatas dengan izin baca/export D1; jangan pakai Global API Key.
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_EMAIL: ${{ secrets.CF_EMAIL }}
-          CF_GLOBAL_KEY: ${{ secrets.CF_GLOBAL_KEY }}
           D1_BACKUP_ENCRYPTION_KEY: ${{ secrets.D1_BACKUP_ENCRYPTION_KEY }}
           D1_BACKUP_TARGETS: ${{ vars.D1_BACKUP_TARGETS || 'data-clients,cms-database' }}
           D1_BACKUP_RETENTION_DAYS: '30'

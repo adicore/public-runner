@@ -55,10 +55,17 @@ test('target and file name validation blocks path traversal', () => {
   assert.throws(() => buildBackupFileName('../x'), /tidak valid/);
 });
 
-test('buildCfHeaders prefers global key pair or API token and fails without credentials', () => {
+test('buildCfHeaders memprioritaskan API token terbatas di atas Global API Key', () => {
   assert.equal(buildCfHeaders({}), null);
   const tokenHeaders = buildCfHeaders({ CLOUDFLARE_API_TOKEN: `Bearer ${TEST_TOKEN}` });
   assert.equal(tokenHeaders.Authorization, `Bearer ${TEST_TOKEN}`);
+  const both = buildCfHeaders({
+    CLOUDFLARE_API_TOKEN: TEST_TOKEN,
+    CF_EMAIL: 'a@example.com',
+    CF_GLOBAL_KEY: 'key-value',
+  });
+  assert.equal(both.Authorization, `Bearer ${TEST_TOKEN}`);
+  assert.equal(both['X-Auth-Key'], undefined);
   const keyHeaders = buildCfHeaders({ CF_EMAIL: 'a@example.com', CF_GLOBAL_KEY: 'key-value' });
   assert.equal(keyHeaders['X-Auth-Email'], 'a@example.com');
   assert.equal(keyHeaders['X-Auth-Key'], 'key-value');

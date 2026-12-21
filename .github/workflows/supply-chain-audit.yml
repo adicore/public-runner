@@ -24,7 +24,7 @@ jobs:
   supply-chain-audit:
     name: Supply Chain, Secret & Contract Audit
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
 
     steps:
       - name: Checkout public-runner
@@ -97,8 +97,31 @@ jobs:
       - name: Verifikasi kontrak API lintas repo
         run: node scripts/verify-api-contract.js --travego dashboard_travego --pusat dashboard-pusat
 
-      - name: Install dependensi test dashboard-pusat
-        run: npm ci --prefix dashboard-pusat --ignore-scripts --no-audit --no-fund
+      - name: Cek sintaks JavaScript dashboard_travego & dashboard-pusat
+        run: |
+          set -euo pipefail
+          checked=0
+          failed=0
+          while IFS= read -r -d '' file; do
+            checked=$((checked + 1))
+            if ! node --check "$file"; then
+              echo "[FAIL] Syntax error: $file"
+              failed=1
+            fi
+          done < <(find . \
+            \( -name node_modules -o -name .git -o -name dist -o -name graphify-out -o -name archive \) -prune -o \
+            -type f \( -name '*.js' -o -name '*.mjs' \) \
+            ! -path '*/src/client-worker-bundled.js' \
+            ! -path '*/src/templates/github-templates.js' \
+            -print0)
+          echo "[SYNTAX] checked=$checked failed=$failed"
+          test "$failed" -eq 0
+
+      - name: Install dependensi dashboard_travego & dashboard-pusat
+        run: |
+          set -euo pipefail
+          npm ci --prefix dashboard_travego --ignore-scripts --no-audit --no-fund
+          npm ci --prefix dashboard-pusat --ignore-scripts --no-audit --no-fund
 
       - name: Jalankan test public-runner
         run: node --test tests/*.test.js
@@ -110,6 +133,38 @@ jobs:
       - name: Jalankan test regresi dashboard-pusat
         run: node --test tests/*.test.js
         working-directory: dashboard-pusat
+
+      - name: Cek .assetsignore & wrangler.toml [assets]
+        run: |
+          set -euo pipefail
+          (cd dashboard_travego && node scripts/check-assets-ignore.js --repo dashboard_travego)
+          (cd dashboard-pusat && node scripts/check-assets-ignore.js --repo dashboard-pusat)
+
+      - name: Esbuild bundle check dashboard_travego
+        working-directory: dashboard_travego
+        run: |
+          set -euo pipefail
+          npx --no-install esbuild src/worker.js --bundle --minify --format=esm --external:cloudflare:* --outfile="$RUNNER_TEMP/travego-worker-check.js"
+          test -s "$RUNNER_TEMP/travego-worker-check.js"
+          echo "[ESBUILD] status=OK bytes=$(wc -c < "$RUNNER_TEMP/travego-worker-check.js")"
+
+      - name: Wrangler dry-run dashboard_travego
+        working-directory: dashboard_travego
+        env:
+          CI: 'true'
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx --no-install wrangler deploy --dry-run --outdir="$RUNNER_TEMP/wrangler-travego"
+
+      - name: Wrangler dry-run dashboard-pusat
+        working-directory: dashboard-pusat
+        env:
+          CI: 'true'
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx --no-install wrangler deploy --dry-run --outdir="$RUNNER_TEMP/wrangler-pusat"
+
+      - name: Cleanup temporary build output
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/travego-worker-check.js" "$RUNNER_TEMP/wrangler-travego" "$RUNNER_TEMP/wrangler-pusat"
 
       - name: Audit dependensi npm (advisory)
         continue-on-error: true

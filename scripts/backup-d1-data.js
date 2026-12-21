@@ -101,19 +101,20 @@ export function decryptBackupBuffer(payload, passphrase) {
 
 export function buildCfHeaders(env = {}) {
   const headers = { 'Content-Type': 'application/json' };
-  const email = String(env.CF_EMAIL || '').trim();
-  const globalKey = String(env.CF_GLOBAL_KEY || '').trim();
-  if (email && globalKey) {
-    headers['X-Auth-Email'] = email;
-    headers['X-Auth-Key'] = globalKey;
-    return headers;
-  }
+  // Prioritas token terbatas (least privilege) di atas Global API Key.
   const token = String(env.CLOUDFLARE_API_TOKEN || env.CF_API_TOKEN || '')
     .replace(/^(Bearer\s+)+/i, '')
     .replace(/[\s'"]/g, '')
     .trim();
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+    return headers;
+  }
+  const email = String(env.CF_EMAIL || '').trim();
+  const globalKey = String(env.CF_GLOBAL_KEY || '').trim();
+  if (email && globalKey) {
+    headers['X-Auth-Email'] = email;
+    headers['X-Auth-Key'] = globalKey;
     return headers;
   }
   return null;

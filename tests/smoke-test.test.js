@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   SENSITIVE_PROBE_PATHS,
   buildTargetsFromEnv,
+  isCloudflareAccessRedirect,
   normalizeBaseUrl,
   runSmoke,
   runTargetSmoke,
@@ -124,4 +125,75 @@ test('runSmoke aggregates targets', async () => {
   const result = await runSmoke([], {});
   assert.equal(result.ok, true);
   assert.equal(result.checks.length, 0);
+});
+
+test('isCloudflareAccessRedirect hanya mengenali redirect login Cloudflare Access', () => {
+  const accessRedirect = makeResponse(302, { location: 'https://travego.cloudflareaccess.com/cdn-cgi/access/login/pusat.example?kid=1' });
+  const relativeRedirect = makeResponse(302, { location: '/cdn-cgi/access/login/pusat.example' });
+  const otherRedirect = makeResponse(302, { location: 'https://pusat.example/login' });
+  assert.equal(isCloudflareAccessRedirect(accessRedirect), true);
+  assert.equal(isCloudflareAccessRedirect(relativeRedirect), true);
+  assert.equal(isCloudflareAccessRedirect(otherRedirect), false);
+  assert.equal(isCloudflareAccessRedirect(makeResponse(200, { location: 'https://travego.cloudflareaccess.com/' })), false);
+});
+
+test('buildTargetsFromEnv membaca Access service token berpasangan tanpa membocorkannya ke ringkasan', async () => {
+  const targets = buildTargetsFromEnv({
+    SMOKE_PUSAT_URL: 'https://pusat.example',
+    SMOKE_PUSAT_ACCESS_CLIENT_ID: 'client-id-uji',
+    SMOKE_PUSAT_ACCESS_CLIENT_SECRET: 'client-secret-uji',
+  });
+  assert.equal(targets.length, 1);
+  assert.equal(targets[0].accessClientId, 'client-id-uji');
+  assert.equal(targets[0].accessClientSecret, 'client-secret-uji');
+
+  assert.throws(
+    () => buildTargetsFromEnv({ SMOKE_PUSAT_URL: 'https://pusat.example', SMOKE_PUSAT_ACCESS_CLIENT_ID: 'hanya-id' }),
+    /berpasangan/
+  );
+
+  const summary = await runSmoke(targets, { fetchImpl: async () => makeResponse(200, { 'content-type': 'text/html' }, '<html></html>') });
+  const serialized = JSON.stringify(summary.targets);
+  assert.equal(serialized.includes('client-id-uji'), false);
+  assert.equal(serialized.includes('client-secret-uji'), false);
+});
+
+test('runTargetSmoke mengirim header Access dan menerima redirect Access sebagai fail-closed', async () => {
+  const target = {
+    name: 'pusat',
+    baseUrl: 'https://pusat.example',
+    profile: 'pusat',
+    accessClientId: 'client-id-uji',
+    accessClientSecret: 'client-secret-uji',
+  };
+  const seenHeaders = [];
+  const fetchImpl = async (url, options = {}) => {
+    seenHeaders.push(options.headers);
+    const parsed = new URL(url);
+    if (parsed.pathname === '/v1/health') {
+      return makeResponse(200, { 'content-type': 'application/json', ...GOOD_SECURITY_HEADERS }, '{"status":"ok"}');
+    }
+    return makeResponse(302, { location: 'https://travego.cloudflareaccess.com/cdn-cgi/access/login/pusat.example' });
+  };
+  const checks = await runTargetSmoke(target, { fetchImpl });
+  assert.equal(seenHeaders.every((h) => h['CF-Access-Client-Id'] === 'client-id-uji' && h['CF-Access-Client-Secret'] === 'client-secret-uji'), true);
+  const adminCheck = checks.find((c) => c.name === 'route /api/admin/get-clients status');
+  assert.equal(adminCheck.ok, true);
+  assert.equal(adminCheck.detail.includes('Cloudflare Access'), true);
+  for (const probePath of SENSITIVE_PROBE_PATHS) {
+    assert.equal(checks.find((c) => c.name === `sensitive ${probePath}`).ok, true);
+  }
+  const rootCheck = checks.find((c) => c.name === 'route / status');
+  assert.equal(rootCheck.ok, false);
+  assert.equal(rootCheck.detail.includes('Cloudflare Access'), true);
+  assert.equal(JSON.stringify(checks).includes('client-secret-uji'), false);
+});
+
+test('runTargetSmoke memberi petunjuk bila Access redirect terjadi tanpa service token', async () => {
+  const target = { name: 'pusat', baseUrl: 'https://pusat.example', profile: 'pusat' };
+  const fetchImpl = async () => makeResponse(302, { location: 'https://travego.cloudflareaccess.com/cdn-cgi/access/login/pusat.example' });
+  const checks = await runTargetSmoke(target, { fetchImpl });
+  const rootCheck = checks.find((c) => c.name === 'route / status');
+  assert.equal(rootCheck.ok, false);
+  assert.equal(rootCheck.detail.includes('SMOKE_PUSAT_ACCESS_CLIENT_ID'), true);
 });

@@ -47,6 +47,11 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, 
 - Sebelum implementasi fitur baru atau perbaikan keamanan yang berisiko: tulis rencana singkat (risiko, file terdampak, cara uji, rollback), lalu implementasikan jika sudah jelas; jika ambigu, tanyakan dulu.
 - Setelah selesai: laporkan file diubah, risiko, cara uji, dan konfirmasi checklist `security.md` + `engineering.md`.
 
+## Build, Sync & Aset Multi-Varian
+- `deploy-travego.yml` dan `scripts/mass-deploy-clients.js` (di `dashboard_travego`) nantinya wajib membangun dan mengirim bundle sesuai `dashboard_version` masing-masing klien (`v1_blog`, `v2_travel`, `v3_ecommerce`) + menjalankan leak check sebelum push/deploy.
+- `obfuscate-deploy.yml` dan `sync-travego-assets.yml` tidak boleh menimpa path aset `v1_blog` ketika menambahkan aset `variants/v2_travel/` dan `variants/v3_ecommerce/`.
+- `sync-widget-templates.yml` (`TARGET_TEMPLATE_ID: 'tpl_blog_v1'`) **hanya** berlaku untuk `v1_blog`; jangan disinkronkan ke `v2_travel` atau `v3_ecommerce`.
+
 ## Pipeline Graphify lokal (script & workflow)
 - File yang terkait pipeline Graphify: `scripts/run_graphify.py`, `scripts/sync-graphify.js`, `.github/workflows/sync-graphify.yml`.
 - Jangan melemahkan atau menghapus:

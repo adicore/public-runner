@@ -1,21 +1,21 @@
 # Graph Report - scan  (2026-12-23)
 
 ## Corpus Check
-- 51 files · ~24,759 words
+- 51 files · ~25,161 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 2 file(s) not represented in the graph (top: (none) 2)
 
 ## Summary
-- 1252 nodes · 1481 edges · 55 communities
+- 1269 nodes · 1501 edges · 55 communities
 - Extraction: 99% EXTRACTED · 1% INFERRED · 0% AMBIGUOUS · INFERRED: 15 edges (avg confidence: 0.67)
 - Token cost: 0 input · 0 output
 
 ## Community Hubs (Navigation)
 - backup-d1-data.js
-- env
-- env
-- env
 - run_graphify.py
+- env
+- env
+- env
 - env
 - env
 - env
@@ -24,10 +24,10 @@
 - env
 - env
 - env
+- backup-repos.js
 - sync-cloudflare-to-gdrive.js
 - steps
 - nuke-client.yml
-- env
 - env
 - env
 - smoke-test.js
@@ -37,32 +37,32 @@
 - with
 - sync-graphify.js
 - env
-- backup-repos.js
+- env
 - env
 - env
 - updates
 - with
-- AGENTS.md - public-runner (GitHub Actions Hub)
 - deploy-travego.yml
+- steps
 - onboarding-deploy.yml
 - security.md — Standar Keamanan
 - audit-repos
+- env
+- variants
 - client_payload
 - persist_mode
 - with
 - engineering.md — Standar Rekayasa & Kualitas
-- mass-deploy-clients
 - central-security-audit.yml
-- env
 - env
 - steps
 - with
 - steps
-- steps
+- resolve-variants
 - Skills — public-runner
 - Central Security Audit via `public-runner`
 - repos
-- upload-variant-bundles
+- deploy-all
 - bug-hunter (public-runner)
 - sync-contract-check (public-runner)
 - workflow-security-audit (public-runner)
@@ -76,8 +76,8 @@
 6. `env` - 14 edges
 7. `env` - 13 edges
 8. `env` - 13 edges
-9. `runBackup()` - 13 edges
-10. `SafeSyncError` - 13 edges
+9. `env` - 13 edges
+10. `runBackup()` - 13 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `Pipeline Graphify lokal (script & workflow)` --references--> `emit_summary()`  [INFERRED]
@@ -98,21 +98,21 @@
 Cohesion: 0.06
 Nodes (62): assertPassphrase(), BACKUP_FILE_RE, BACKUP_MAGIC, buildBackupFileName(), buildCfHeaders(), CF_API_BASE, cfFetchJson(), decryptBackupBuffer() (+54 more)
 
-### Community 1 - "env"
-Cohesion: 0.04
-Nodes (47): concurrency, cancel-in-progress, group, CURRENT_REPO_NAME, EVENT_NAME, GH_OWNER, GITHUB_TOKEN, GRAPHIFY_TARGET_DIR (+39 more)
+### Community 1 - "run_graphify.py"
+Cohesion: 0.07
+Nodes (37): AGENTS.md - public-runner (GitHub Actions Hub), Alur utama, Aturan untuk agen, Aturan wajib saat tugas fitur/keamanan, Build, Sync & Aset Multi-Varian, Dokumen standar wajib, graphify (Graphify Cloud MCP), Graphify local output (+29 more)
 
 ### Community 2 - "env"
 Cohesion: 0.04
-Nodes (44): concurrency, cancel-in-progress, group, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, GITHUB_OWNER, GITHUB_PAT, GITHUB_PUBLIC_REPO (+36 more)
+Nodes (47): concurrency, cancel-in-progress, group, CURRENT_REPO_NAME, EVENT_NAME, GH_OWNER, GITHUB_TOKEN, GRAPHIFY_TARGET_DIR (+39 more)
 
 ### Community 3 - "env"
 Cohesion: 0.04
-Nodes (44): concurrency, cancel-in-progress, group, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, CF_GLOBAL_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, GITHUB_RUN_ID (+36 more)
+Nodes (44): concurrency, cancel-in-progress, group, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, GITHUB_OWNER, GITHUB_PAT, GITHUB_PUBLIC_REPO (+36 more)
 
-### Community 4 - "run_graphify.py"
-Cohesion: 0.10
-Nodes (26): Pipeline Graphify lokal (script & workflow), build_attempts(), build_safe_scan_dir(), capture_help_text(), detect_flag(), detect_graphify_version(), detect_subcommands(), emit_summary() (+18 more)
+### Community 4 - "env"
+Cohesion: 0.04
+Nodes (44): concurrency, cancel-in-progress, group, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, CF_GLOBAL_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, GITHUB_RUN_ID (+36 more)
 
 ### Community 5 - "env"
 Cohesion: 0.05
@@ -146,25 +146,25 @@ Nodes (39): concurrency, cancel-in-progress, group, CF_ACCESS_CLIENT_ID, CF_ACCE
 Cohesion: 0.05
 Nodes (38): concurrency, cancel-in-progress, group, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, MASS_UPDATE_PASSWORD, PUSAT_DIR, PUSAT_WORKER_URL (+30 more)
 
-### Community 13 - "sync-cloudflare-to-gdrive.js"
+### Community 13 - "backup-repos.js"
+Cohesion: 0.08
+Nodes (34): runs-on, repos, jobs, backup, name, on, schedule, workflow_dispatch (+26 more)
+
+### Community 14 - "sync-cloudflare-to-gdrive.js"
 Cohesion: 0.07
 Nodes (34): RFC-4180, concurrency, cancel-in-progress, group, jobs, sync-schema, name, on (+26 more)
 
-### Community 14 - "steps"
+### Community 15 - "steps"
 Cohesion: 0.06
 Nodes (35): concurrency, cancel-in-progress, group, CI, WRANGLER_SEND_METRICS, jobs, supply-chain-audit, name (+27 more)
 
-### Community 15 - "nuke-client.yml"
+### Community 16 - "nuke-client.yml"
 Cohesion: 0.06
 Nodes (33): concurrency, cancel-in-progress, group, description, required, type, confirm_nuke, job_id (+25 more)
 
-### Community 16 - "env"
-Cohesion: 0.06
-Nodes (32): name, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, CLOUDFLARE_ACCOUNT_ID (+24 more)
-
 ### Community 17 - "env"
 Cohesion: 0.06
-Nodes (32): runs-on, steps, BACKUP_MANIFEST_JSON, BACKUP_OWNER, BACKUP_PAT, EVENT_NAME, INPUT_REPOS, SOURCE_OWNER (+24 more)
+Nodes (32): name, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, CLOUDFLARE_ACCOUNT_ID (+24 more)
 
 ### Community 18 - "env"
 Cohesion: 0.06
@@ -198,13 +198,13 @@ Nodes (25): ALLOWED_REPO_SET, ALLOWED_REPOS, buildSecretNeedleList(), dispatchGd
 Cohesion: 0.10
 Nodes (20): SMOKE_PUSAT_ACCESS_CLIENT_ID, SMOKE_PUSAT_ACCESS_CLIENT_SECRET, SMOKE_PUSAT_ALLOWED_ORIGIN, SMOKE_PUSAT_URL, SMOKE_TRAVEGO_ALLOWED_ORIGIN, SMOKE_TRAVEGO_URL, smoke-test, if (+12 more)
 
-### Community 26 - "backup-repos.js"
-Cohesion: 0.18
-Nodes (18): BACKUP_OWNER, BACKUP_PAT, backupSingleRepo(), buildGitAuthHeader(), buildGitHubHeaders(), ensureBackupRepoExists(), fetchJsonSafe(), hasAnyGitRefs() (+10 more)
-
-### Community 27 - "env"
+### Community 26 - "env"
 Cohesion: 0.11
 Nodes (18): CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, CLIENT_PAYLOAD, GITHUB_PAT, INPUT_WORKER_NAME, MASS_UPDATE_PASSWORD, PREFIX_D1, PREFIX_DLQ (+10 more)
+
+### Community 27 - "env"
+Cohesion: 0.12
+Nodes (16): steps, BACKUP_MANIFEST_JSON, BACKUP_OWNER, BACKUP_PAT, EVENT_NAME, INPUT_REPOS, SOURCE_OWNER, SOURCE_PAT (+8 more)
 
 ### Community 28 - "env"
 Cohesion: 0.12
@@ -218,13 +218,13 @@ Nodes (14): npm-minor-patch, patterns, update-types, day, interval, time, timezo
 Cohesion: 0.14
 Nodes (14): with, accountId, apiToken, cache, command, if-no-files-found, name, node-version (+6 more)
 
-### Community 31 - "AGENTS.md - public-runner (GitHub Actions Hub)"
+### Community 31 - "deploy-travego.yml"
 Cohesion: 0.17
-Nodes (11): AGENTS.md - public-runner (GitHub Actions Hub), Alur utama, Aturan untuk agen, Aturan wajib saat tugas fitur/keamanan, Build, Sync & Aset Multi-Varian, Dokumen standar wajib, graphify (Graphify Cloud MCP), Graphify local output (+3 more)
+Nodes (11): concurrency, cancel-in-progress, group, jobs, mass-deploy-clients, needs, runs-on, timeout-minutes (+3 more)
 
-### Community 32 - "deploy-travego.yml"
-Cohesion: 0.18
-Nodes (10): concurrency, cancel-in-progress, group, name, on, repository_dispatch, workflow_dispatch, permissions (+2 more)
+### Community 32 - "steps"
+Cohesion: 0.24
+Nodes (12): steps, upload-variant-bundles, steps, steps, id, name, run, uses (+4 more)
 
 ### Community 33 - "onboarding-deploy.yml"
 Cohesion: 0.18
@@ -238,37 +238,37 @@ Nodes (10): API & logging, Autentikasi & otorisasi, Checklist wajib sebelum sele
 Cohesion: 0.20
 Nodes (10): name, permissions, runs-on, strategy, timeout-minutes, audit-repos, repo, contents (+2 more)
 
-### Community 36 - "client_payload"
+### Community 36 - "env"
+Cohesion: 0.20
+Nodes (10): CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, DEPLOY_VARIANTS, DISPATCH_VARIANTS, GH_OWNER, GH_PAT, INPUT_VARIANTS, MASS_UPDATE_PASSWORD (+2 more)
+
+### Community 37 - "variants"
+Cohesion: 0.20
+Nodes (10): variants, on, repository_dispatch, workflow_dispatch, types, default, description, required (+2 more)
+
+### Community 38 - "client_payload"
 Cohesion: 0.20
 Nodes (10): description, required, type, client_payload, worker_name, workflow_dispatch, description, required (+2 more)
 
-### Community 37 - "persist_mode"
+### Community 39 - "persist_mode"
 Cohesion: 0.22
 Nodes (9): persist_mode, on, schedule, workflow_dispatch, default, description, required, cron (+1 more)
 
-### Community 38 - "with"
+### Community 40 - "with"
 Cohesion: 0.22
 Nodes (9): with, if-no-files-found, name, path, persist-credentials, ref, repository, retention-days (+1 more)
 
-### Community 39 - "engineering.md — Standar Rekayasa & Kualitas"
+### Community 41 - "engineering.md — Standar Rekayasa & Kualitas"
 Cohesion: 0.25
 Nodes (7): Alur kerja, Definition of Done, engineering.md — Standar Rekayasa & Kualitas, Perubahan data & API, Prinsip kerja, Struktur & kode, Testing & verifikasi
 
-### Community 40 - "mass-deploy-clients"
-Cohesion: 0.25
-Nodes (8): runs-on, timeout-minutes, jobs, deploy-all, mass-deploy-clients, needs, runs-on, timeout-minutes
-
-### Community 41 - "central-security-audit.yml"
+### Community 42 - "central-security-audit.yml"
 Cohesion: 0.29
 Nodes (6): concurrency, cancel-in-progress, group, jobs, name, permissions
 
-### Community 42 - "env"
-Cohesion: 0.29
-Nodes (7): AUDIT_TOKEN, GH_TOKEN, INPUT_REPOS, PERSIST_MODE, TARGET_REPO, TARGET_SHA, env
-
 ### Community 43 - "env"
 Cohesion: 0.29
-Nodes (7): CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET, GH_OWNER, GH_PAT, MASS_UPDATE_PASSWORD, PUSAT_API_URL, env
+Nodes (7): AUDIT_TOKEN, GH_TOKEN, INPUT_REPOS, PERSIST_MODE, TARGET_REPO, TARGET_SHA, env
 
 ### Community 44 - "steps"
 Cohesion: 0.29
@@ -282,9 +282,9 @@ Nodes (7): with, cache, node-version, persist-credentials, ref, repository, toke
 Cohesion: 0.33
 Nodes (6): steps, id, if, name, run, uses
 
-### Community 47 - "steps"
-Cohesion: 0.60
-Nodes (6): steps, steps, name, run, uses, steps
+### Community 47 - "resolve-variants"
+Cohesion: 0.40
+Nodes (5): resolve-variants, variants, outputs, runs-on, timeout-minutes
 
 ### Community 48 - "Skills — public-runner"
 Cohesion: 0.40
@@ -298,9 +298,9 @@ Nodes (3): Cara Menjalankan, Central Security Audit via `public-runner`, Prasyar
 Cohesion: 0.50
 Nodes (4): repos, default, description, required
 
-### Community 51 - "upload-variant-bundles"
+### Community 51 - "deploy-all"
 Cohesion: 0.50
-Nodes (4): upload-variant-bundles, needs, runs-on, timeout-minutes
+Nodes (4): needs, runs-on, timeout-minutes, deploy-all
 
 ### Community 52 - "bug-hunter (public-runner)"
 Cohesion: 0.50
@@ -316,22 +316,22 @@ Nodes (3): Checklist Pemeriksaan Keamanan, Rujukan & Batas, workflow-security-au
 
 ## Knowledge Gaps
 - **1 isolated node(s):** `RFC-4180`
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 778 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 789 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `logSanitizedCliSummary()` connect `run_graphify.py` to `sync-graphify.js`?**
-  _High betweenness centrality (0.019) - this node is a cross-community bridge._
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **What connects `RFC-4180` to the rest of the system?**
   _1 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `backup-d1-data.js` be split into smaller, more focused modules?**
   _Cohesion score 0.05939629990262902 - nodes in this community are weakly interconnected._
+- **Should `run_graphify.py` be split into smaller, more focused modules?**
+  _Cohesion score 0.06801346801346801 - nodes in this community are weakly interconnected._
 - **Should `env` be split into smaller, more focused modules?**
   _Cohesion score 0.0425531914893617 - nodes in this community are weakly interconnected._
 - **Should `env` be split into smaller, more focused modules?**
   _Cohesion score 0.044444444444444446 - nodes in this community are weakly interconnected._
 - **Should `env` be split into smaller, more focused modules?**
   _Cohesion score 0.044444444444444446 - nodes in this community are weakly interconnected._
-- **Should `run_graphify.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.09856035437430787 - nodes in this community are weakly interconnected._

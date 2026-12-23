@@ -2,6 +2,12 @@ name: Deploy Worker Utama Pribadi & Mass Deploy Clients
 
 on:
   workflow_dispatch:
+    inputs:
+      variants:
+        description: 'Varian yang ditulis ke repo pusat: all atau daftar dipisah koma (v1_blog,v2_travel,v3_ecommerce)'
+        required: false
+        default: 'all'
+        type: string
   repository_dispatch:
     types: [deploy-travego]
 
@@ -13,7 +19,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  resolve-variants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      variants: ${{ steps.targets.outputs.variants }}
+    steps:
+      - name: Tentukan Varian Target
+        id: targets
+        env:
+          DISPATCH_VARIANTS: ${{ github.event.client_payload.variants }}
+          INPUT_VARIANTS: ${{ inputs.variants }}
+        run: |
+          set -euo pipefail
+          raw="${DISPATCH_VARIANTS:-${INPUT_VARIANTS:-all}}"
+          valid=""
+          IFS=',' read -ra parts <<< "$raw"
+          for part in "${parts[@]}"; do
+            v="$(printf '%s' "$part" | tr -d '[:space:]')"
+            if [ -z "$v" ] || [ "$v" = "all" ]; then
+              valid="v1_blog,v2_travel,v3_ecommerce"
+              break
+            fi
+            case "$v" in
+              v1_blog|v2_travel|v3_ecommerce)
+                case ",$valid," in
+                  *",$v,"*) ;;
+                  *) if [ -z "$valid" ]; then valid="$v"; else valid="$valid,$v"; fi ;;
+                esac
+                ;;
+              *)
+                echo "::error::Varian tidak dikenal: $v"
+                exit 1
+                ;;
+            esac
+          done
+          if [ -z "$valid" ]; then
+            echo "::error::Tidak ada varian yang dipilih"
+            exit 1
+          fi
+          echo "variants=$valid" >> "$GITHUB_OUTPUT"
+          echo "Varian target: $valid"
+
   deploy-all:
+    needs: resolve-variants
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -46,34 +95,50 @@ jobs:
           wranglerVersion: "4.168.0"
           command: deploy
 
-      - name: Build Worker Code (dist/worker-bundled.js)
+      - name: Build Worker Code (dist/worker-<variant>.js)
         run: npm run build
 
       - name: Unggah Artifact Bundle Varian
         uses: actions/upload-artifact@v4
         with:
           name: worker-bundles
-          path: dist/
+          path: |
+            dist/worker-v1_blog.js
+            dist/worker-bundled.js
+            dist/worker-v2_travel.js
+            dist/worker-v3_ecommerce.js
           if-no-files-found: error
 
       - name: Push Compiled Worker Code ke Repo dashboard-pusat
         env:
           GH_PAT: ${{ secrets.SYNC_PAT }}
           GH_OWNER: ${{ secrets.GH_OWNER || 'adicore' }}
+          DEPLOY_VARIANTS: ${{ needs.resolve-variants.outputs.variants }}
         run: |
+          set -euo pipefail
           echo "🔄 Menyimpan hasil build ke repo dashboard-pusat..."
           git clone "https://x-access-token:${GH_PAT}@github.com/${GH_OWNER}/dashboard-pusat.git" temp-pusat
           mkdir -p temp-pusat/src
-          cp dist/worker-bundled.js temp-pusat/src/client-worker-bundled.js
           node - <<'NODE'
           const fs = require('node:fs');
           const path = require('node:path');
-          const files = [
-            { variant: 'v1_blog', sources: ['dist/worker-v1_blog.js', 'dist/worker-bundled.js'] },
-            { variant: 'v2_travel', sources: ['dist/worker-v2_travel.js'] },
-            { variant: 'v3_ecommerce', sources: ['dist/worker-v3_ecommerce.js'] }
-          ];
-          for (const { variant, sources } of files) {
+          const selected = Array.from(new Set(String(process.env.DEPLOY_VARIANTS || '').split(',').map((v) => v.trim()).filter(Boolean)));
+          if (selected.length === 0) {
+            console.error('::error::Daftar varian kosong');
+            process.exit(1);
+          }
+          const sourcesByVariant = {
+            v1_blog: ['dist/worker-v1_blog.js', 'dist/worker-bundled.js'],
+            v2_travel: ['dist/worker-v2_travel.js'],
+            v3_ecommerce: ['dist/worker-v3_ecommerce.js']
+          };
+          const addTargets = [];
+          for (const variant of selected) {
+            const sources = sourcesByVariant[variant];
+            if (!sources) {
+              console.error(`::error::Varian tidak dikenal: ${variant}`);
+              process.exit(1);
+            }
             const source = sources.find((file) => fs.existsSync(file));
             if (!source) {
               console.error(`::error::Bundle ${variant} tidak ditemukan (${sources.join(', ')})`);
@@ -86,19 +151,26 @@ jobs:
             }
             const target = path.join('temp-pusat', 'src', `client-worker-${variant}.js`);
             fs.writeFileSync(target, `// Generated from ${source}\nexport default ${JSON.stringify(code)};\n`);
+            addTargets.push(`src/client-worker-${variant}.js`);
+            if (variant === 'v1_blog') {
+              fs.copyFileSync(source, path.join('temp-pusat', 'src', 'client-worker-bundled.js'));
+              addTargets.push('src/client-worker-bundled.js');
+            }
             console.log(`✅ ${variant}: ${code.length} byte -> ${target}`);
           }
+          const targetList = path.join(process.env.RUNNER_TEMP || '/tmp', 'pusat-add-targets.txt');
+          fs.writeFileSync(targetList, `${addTargets.join('\n')}\n`);
           NODE
           cd temp-pusat
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add src/client-worker-bundled.js src/client-worker-v1_blog.js src/client-worker-v2_travel.js src/client-worker-v3_ecommerce.js
+          xargs git add < "${RUNNER_TEMP:-/tmp}/pusat-add-targets.txt"
           git diff-index --quiet HEAD || git commit -m "chore: auto-sync latest compiled client worker binaries [skip ci]"
           git push origin main
           echo "✅ Hasil build berhasil disimpan ke repo dashboard-pusat!"
 
   upload-variant-bundles:
-    needs: deploy-all
+    needs: [resolve-variants, deploy-all]
     runs-on: ubuntu-latest
     timeout-minutes: 10
 

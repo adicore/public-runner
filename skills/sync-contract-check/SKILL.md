@@ -11,7 +11,7 @@ Jaga kompatibilitas kontrak otomasi antara `public-runner` dengan `dashboard-pus
 
 - Baca `graphify-out/GRAPH_REPORT.md` dan `AGENTS.md` (scope hanya `public-runner`).
 - Jangan mengubah nama workflow, nama input, `event_type`, atau nama secret yang sudah dipakai repo lain tanpa instruksi eksplisit.
-- Jangan menyentuh file terlarang di repo target: `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, dan `dashboard-pusat/src/client-worker-bundled.js`.
+- Jangan menyentuh file terlarang di repo target: `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, dan `dashboard-pusat/src/client-worker-*.js` (semua bundle build: `client-worker-bundled.js`, `client-worker-v1_blog.js`, `client-worker-v2_travel.js`, `client-worker-v3_ecommerce.js`; hanya workflow deploy yang boleh menulis).
 
 ## Checklist Kontrak Lintas Repo
 

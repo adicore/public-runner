@@ -18,7 +18,7 @@ Koleksi skill terstruktur untuk agen AI dan developer saat mengaudit, memperbaik
 - Deploy & obfuscate: `deploy-travego.yml`, `deploy-pusat.yml`, `obfuscate-deploy.yml`, `onboarding-deploy.yml`
 - Sync/backup/audit: `backup-repos-to-github.yml`, `sync-*.yml`, `drift-check.yml`, `verify-token-scopes.yml`, `audit-*.yml`
 
-Jangan pernah mengubah repo target terlarang dari sini (`dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, `dashboard-pusat/src/client-worker-bundled.js`).
+Jangan pernah mengubah repo target terlarang dari sini (`dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, `dashboard-pusat/src/client-worker-*.js`; file bundle hanya ditulis workflow deploy).
 
 ## Cara Menautkan ke `AGENTS.md` (Opsional)
 

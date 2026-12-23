@@ -25,7 +25,7 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, 
 - Jangan menjalankan workflow, mengubah trigger, atau mengubah secret/variable tanpa instruksi eksplisit pengguna.
 - Jangan menghapus atau melemahkan langkah verifikasi/audit (`drift-check.yml`, `verify-token-scopes.yml`, `audit-*.yml`).
 - Perubahan pada workflow sinkronisasi/deploy harus mempertahankan nama workflow dan input yang sudah dipakai proyek lain, kecuali diminta eksplisit.
-- Jangan mengubah `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, atau `dashboard-pusat/src/client-worker-bundled.js` dari repo ini.
+- Jangan mengubah `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, atau `dashboard-pusat/src/client-worker-bundled.js` dan file bundle varian `dashboard-pusat/src/client-worker-*.js` secara manual dari repo ini. File bundle hanya ditulis oleh workflow deploy `deploy-travego.yml`.
 - Jika tugas hanya migrasi UI di `dashboard_travego/assets`, jangan sentuh `public-runner` kecuali memang perlu menyesuaikan workflow sync/deploy.
 
 ## Dokumen standar wajib
@@ -41,14 +41,15 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, 
 - Workflow/deploy (`public-runner`): baca `security.md` dan `engineering.md` di `public-runner`.
 
 ## Aturan wajib saat tugas fitur/keamanan
-- Jangan mengubah file terlarang: `src/templates/github-templates.js` (travego), `src/client-worker-bundled.js` (pusat), `dashboard-assets/**`, `dist/**`, workflow/deploy tanpa izin.
+- Jangan mengubah file terlarang: `src/templates/github-templates.js` (travego), `src/client-worker-*.js` (pusat; hanya workflow deploy), `dashboard-assets/**`, `dist/**`, workflow/deploy tanpa izin.
 - Jangan menjalankan deploy/sync/obfuscate.
 - Jangan menyalin secret ke laporan/jawaban.
 - Sebelum implementasi fitur baru atau perbaikan keamanan yang berisiko: tulis rencana singkat (risiko, file terdampak, cara uji, rollback), lalu implementasikan jika sudah jelas; jika ambigu, tanyakan dulu.
 - Setelah selesai: laporkan file diubah, risiko, cara uji, dan konfirmasi checklist `security.md` + `engineering.md`.
 
 ## Build, Sync & Aset Multi-Varian
-- `deploy-travego.yml` dan `scripts/mass-deploy-clients.js` (di `dashboard_travego`) nantinya wajib membangun dan mengirim bundle sesuai `dashboard_version` masing-masing klien (`v1_blog`, `v2_travel`, `v3_ecommerce`) + menjalankan leak check sebelum push/deploy.
+- `dashboard_travego/.github/workflows/trigger-deploy.yml` membaca path file yang berubah via `scripts/resolve-deploy-variants.js` dan mengirim `client_payload.variants` ke `deploy-travego.yml`. Semua varian dibangun ke `dist/`, tetapi workflow hanya menulis/men-push `dashboard-pusat/src/client-worker-v2_travel.js` untuk perubahan khusus `v2_travel`, `dashboard-pusat/src/client-worker-v3_ecommerce.js` untuk perubahan khusus `v3_ecommerce`, dan semua file untuk perubahan kode bersama. File varian lain tidak ditimpa.
+- `deploy-travego.yml` dan `scripts/mass-deploy-clients.js` (di `dashboard_travego`) wajib membangun dan mengirim bundle sesuai `dashboard_version` masing-masing klien (`v1_blog`, `v2_travel`, `v3_ecommerce`) + menjalankan leak check sebelum push/deploy. File `dashboard-pusat/src/client-worker-*.js` adalah hasil build otomatis; jangan diedit manual.
 - `obfuscate-deploy.yml` dan `sync-travego-assets.yml` tidak boleh menimpa path aset `v1_blog` ketika menambahkan aset `variants/v2_travel/` dan `variants/v3_ecommerce/`.
 - `sync-widget-templates.yml` (`TARGET_TEMPLATE_ID: 'tpl_blog_v1'`) **hanya** berlaku untuk `v1_blog`; jangan disinkronkan ke `v2_travel` atau `v3_ecommerce`.
 
@@ -75,7 +76,7 @@ Pusat GitHub Actions untuk deploy, sinkronisasi, backup, audit, operasi massal, 
  * `deploy-travego.yml`, `deploy-pusat.yml`, `obfuscate-deploy.yml`
  * `backup-repos-to-github.yml`, `sync-*.yml`, `drift-check.yml`, `onboarding-deploy.yml`
 - Jangan pernah menyalin secret, token, credential, atau isi GitHub Secrets ke jawaban/laporan.
-- Tetap patuhi aturan proyek: jangan mengedit `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, `dashboard-pusat/src/client-worker-bundled.js`, atau melemahkan langkah audit/verifikasi tanpa izin.
+- Tetap patuhi aturan proyek: jangan mengedit `dashboard-assets/**`, `dashboard_travego/src/templates/github-templates.js`, `dashboard-pusat/src/client-worker-*.js`, atau melemahkan langkah audit/verifikasi tanpa izin.
 
 ## Graphify local output
 - Snapshot graph kode tersedia di `graphify-out/GRAPH_REPORT.md` dan `graphify-out/graph.json` (diperbarui otomatis via GitHub Actions).

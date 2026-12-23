@@ -2,7 +2,7 @@
 
 ## Prinsip kerja
 - Satu tugas = satu perubahan fokus. Jangan mencampur refactor besar dengan fitur.
-- Jangan mengedit file generated/bundled (`dist/**`, `src/templates/github-templates.js`, `src/client-worker-bundled.js`) atau folder terlarang lain.
+- Jangan mengedit file generated/bundled (`dist/**`, `src/templates/github-templates.js`, `src/client-worker-bundled.js`, `src/client-worker-v1_blog.js`, `src/client-worker-v2_travel.js`, `src/client-worker-v3_ecommerce.js`) atau folder terlarang lain. File bundle di `dashboard-pusat/src/` hanya diperbarui oleh workflow deploy.
 - Pertahankan kompatibilitas mundur API dan data kecuali diminta eksplisit.
 
 ## Perubahan data & API

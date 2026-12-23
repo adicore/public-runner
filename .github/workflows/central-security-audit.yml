@@ -101,7 +101,7 @@ jobs:
             --exclude dist
             --exclude graphify-out
             --exclude archive
-            --exclude src/client-worker-bundled.js
+            --exclude 'src/client-worker-*.js'
             --exclude github-templates.js
             --exclude src/templates/github-templates.js
           )

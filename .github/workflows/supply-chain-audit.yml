@@ -112,7 +112,7 @@ jobs:
             done < <(find "$repo" \
               \( -name node_modules -o -name .git -o -name dist -o -name graphify-out -o -name archive -o -name backup -o -name security-reports \) -prune -o \
               -type f \( -name '*.js' -o -name '*.mjs' \) \
-              ! -path '*/src/client-worker-bundled.js' \
+              ! -path '*/src/client-worker-*.js' \
               ! -path '*/src/templates/github-templates.js' \
               -print0)
           done

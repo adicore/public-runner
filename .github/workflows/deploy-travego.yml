@@ -65,11 +65,35 @@ jobs:
           git clone "https://x-access-token:${GH_PAT}@github.com/${GH_OWNER}/dashboard-pusat.git" temp-pusat
           mkdir -p temp-pusat/src
           cp dist/worker-bundled.js temp-pusat/src/client-worker-bundled.js
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const files = [
+            { variant: 'v1_blog', sources: ['dist/worker-v1_blog.js', 'dist/worker-bundled.js'] },
+            { variant: 'v2_travel', sources: ['dist/worker-v2_travel.js'] },
+            { variant: 'v3_ecommerce', sources: ['dist/worker-v3_ecommerce.js'] }
+          ];
+          for (const { variant, sources } of files) {
+            const source = sources.find((file) => fs.existsSync(file));
+            if (!source) {
+              console.error(`::error::Bundle ${variant} tidak ditemukan (${sources.join(', ')})`);
+              process.exit(1);
+            }
+            const code = fs.readFileSync(source, 'utf8');
+            if (code.length < 1000) {
+              console.error(`::error::Bundle ${variant} terlalu kecil atau kosong`);
+              process.exit(1);
+            }
+            const target = path.join('temp-pusat', 'src', `client-worker-${variant}.js`);
+            fs.writeFileSync(target, `// Generated from ${source}\nexport default ${JSON.stringify(code)};\n`);
+            console.log(`✅ ${variant}: ${code.length} byte -> ${target}`);
+          }
+          NODE
           cd temp-pusat
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add src/client-worker-bundled.js
-          git diff-index --quiet HEAD || git commit -m "chore: auto-sync latest compiled client worker binary [skip ci]"
+          git add src/client-worker-bundled.js src/client-worker-v1_blog.js src/client-worker-v2_travel.js src/client-worker-v3_ecommerce.js
+          git diff-index --quiet HEAD || git commit -m "chore: auto-sync latest compiled client worker binaries [skip ci]"
           git push origin main
           echo "✅ Hasil build berhasil disimpan ke repo dashboard-pusat!"
 

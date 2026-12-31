@@ -8,39 +8,68 @@ on:
       repo_name:
         description: 'Nama repo yang akan disinkronkan'
         required: true
+  schedule:
+    # Jaring pengaman GDrive sync tiap 6 jam untuk repo tanpa deploy rutin.
+    # Cron GitHub Actions memakai UTC; menit 17 menghindari antrean menit 0.
+    - cron: '17 */6 * * *'
 
 permissions:
   contents: read
 
-concurrency:
-  group: gdrive-sync-${{ github.event.client_payload.repo_name || github.event.inputs.repo_name || github.event.repository.name }}
-  cancel-in-progress: true
-
 jobs:
-  sync-to-gdrive:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
-      - name: Tentukan Nama Repository
-        id: meta
+      - name: Tentukan Target Repository
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PAYLOAD_REPO_NAME: ${{ github.event.client_payload.repo_name }}
+          INPUT_REPO_NAME: ${{ github.event.inputs.repo_name }}
+          CURRENT_REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            REPO="${{ github.event.client_payload.repo_name }}"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            REPO="${{ github.event.inputs.repo_name }}"
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            MATRIX='{"repo":["dashboard-assets","Travel-Meta","register","update"]}'
           else
-            REPO="${{ github.event.repository.name }}"
+            if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+              REPO="$PAYLOAD_REPO_NAME"
+            elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              REPO="$INPUT_REPO_NAME"
+            else
+              REPO="$CURRENT_REPO_NAME"
+            fi
+            case "$REPO" in
+              dashboard_travego|dashboard-pusat|public-runner|dashboard-assets|Travel-Meta|register|update)
+                ;;
+              *)
+                echo "Nama repository tidak diizinkan: ${REPO}" >&2
+                exit 1
+                ;;
+            esac
+            MATRIX="{\"repo\":[\"${REPO}\"]}"
           fi
-          if [ -z "$REPO" ]; then
-            echo "Nama repository kosong"
-            exit 1
-          fi
-          echo "repo_name=$REPO" >> $GITHUB_OUTPUT
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
 
+  sync-to-gdrive:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    concurrency:
+      group: gdrive-sync-${{ matrix.repo }}
+      cancel-in-progress: true
+    steps:
       - name: Checkout Kode Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          repository: adicore/${{ steps.meta.outputs.repo_name }}
+          repository: adicore/${{ matrix.repo }}
           token: ${{ secrets.SYNC_PAT }}
+          persist-credentials: false
 
       - name: Install Rclone (di /tmp agar tidak mengotori folder repo)
         run: |
@@ -56,7 +85,7 @@ jobs:
           RCLONE_CONFIG_GDRIVE_TYPE: drive
           RCLONE_CONFIG_GDRIVE_SCOPE: drive
           RCLONE_CONFIG_GDRIVE_TOKEN: ${{ secrets.GDRIVE_TOKEN_JSON }}
-          REPO_NAME: ${{ steps.meta.outputs.repo_name }}
+          REPO_NAME: ${{ matrix.repo }}
         run: |
           rclone sync ./ "gdrive:Dashboard_System/${REPO_NAME}" \
             --exclude ".git/**" \

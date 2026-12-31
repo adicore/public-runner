@@ -48,12 +48,6 @@
       "reason": "Workflow backup dilindungi; masih Node 20, perlu izin eksplisit untuk naik ke 24."
     },
     {
-      "file": "reusable-gdrive-sync.yml",
-      "rule": "unpinned_action",
-      "match": "actions/checkout@v4",
-      "reason": "Reusable workflow dilindungi; menunggu izin eksplisit untuk pin SHA."
-    },
-    {
       "file": "sync-graphify.yml",
       "rule": "unpinned_action",
       "match": "actions/checkout@v4",
